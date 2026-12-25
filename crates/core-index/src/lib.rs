@@ -1376,14 +1376,22 @@ mod tests {
             )
             .unwrap();
         vault
-            .write_text_atomic(&RelPath::parse("notes/B.md").unwrap(), "# Beta\n\n[[A]]\n", None)
+            .write_text_atomic(
+                &RelPath::parse("notes/B.md").unwrap(),
+                "# Beta\n\n[[A]]\n",
+                None,
+            )
             .unwrap();
 
         let mut store = IndexStore::open(&vault.index_db_path()).unwrap();
         store.sync_vault(&vault).unwrap();
         let stats = store.load_writing_stats().unwrap();
         assert_eq!(stats.notes.len(), 2);
-        let a = stats.notes.iter().find(|n| n.rel_path == "notes/A.md").unwrap();
+        let a = stats
+            .notes
+            .iter()
+            .find(|n| n.rel_path == "notes/A.md")
+            .unwrap();
         assert_eq!(a.created_date.as_deref(), Some("2026-03-13"));
         assert_eq!(a.folder, "notes");
         assert!(a.char_count > 5 && a.word_count >= 3);

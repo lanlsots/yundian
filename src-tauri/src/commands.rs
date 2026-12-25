@@ -4,8 +4,7 @@ use std::sync::Arc;
 use core_model::{
     BacklinkEntry, DatabaseSpec, DatabaseViewResult, GraphEdgeKind, GraphHealthReport,
     GraphPathResult, GraphPayload, GraphScope, GraphSuggestionsBundle, GraphViewPreset, HeadingRef,
-    PropertyValue, SearchHit, SearchQuery, Span, TagCount, VaultWritingStatsDto,
-    WikilinkCandidate,
+    PropertyValue, SearchHit, SearchQuery, Span, TagCount, VaultWritingStatsDto, WikilinkCandidate,
 };
 use core_vault::{CallbackWatcher, VaultEvent, VaultWatcher};
 use tauri::{AppHandle, Emitter, State};

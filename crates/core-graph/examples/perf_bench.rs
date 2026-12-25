@@ -62,7 +62,10 @@ fn main() {
     // Parser stress doc: 2,000 inline code spans + wikilinks.
     let mut big_md = String::with_capacity(120_000);
     for i in 0..2000 {
-        big_md.push_str(&format!("段落 {i} 包含 `inline_code_{i}` 与 [[Note{:04}]]。\n", i % 1000));
+        big_md.push_str(&format!(
+            "段落 {i} 包含 `inline_code_{i}` 与 [[Note{:04}]]。\n",
+            i % 1000
+        ));
     }
     let t_parse = Instant::now();
     for _ in 0..20 {

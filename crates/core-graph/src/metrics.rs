@@ -68,7 +68,13 @@ pub(crate) fn compute_pagerank(nodes: &[GraphNodeDto], edges: &[GraphEdgeDto]) -
     let init = 1.0 / (note_count as f64);
     let mut rank: Vec<f64> = nodes
         .iter()
-        .map(|node| if node.kind == GraphNodeKind::Note { init } else { 0.0 })
+        .map(|node| {
+            if node.kind == GraphNodeKind::Note {
+                init
+            } else {
+                0.0
+            }
+        })
         .collect();
     let mut next = vec![0.0_f64; n];
 

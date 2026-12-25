@@ -6,7 +6,9 @@ use std::collections::BTreeMap;
 use core_graph::build_graph;
 use core_index::IndexStore;
 use core_model::{GraphScope, PropertyValue, RelPath, Span};
-use core_parser::columns::{equal_widths, find_containing_range, merge_spans, scan_code_fence_ranges};
+use core_parser::columns::{
+    equal_widths, find_containing_range, merge_spans, scan_code_fence_ranges,
+};
 use core_parser::parse_markdown;
 use core_vault::VaultManager;
 use core_vault::patcher::{move_top_level_block, patch_frontmatter_field, patch_rename_wikilink};
@@ -131,7 +133,9 @@ fn prop_move_top_level_block_conserves_block_multiset_and_frontmatter() {
         let bom = if rng.bool() { "\u{feff}" } else { "" };
         let eol = if rng.bool() { "\r\n" } else { "\n" };
         let n = 2 + rng.usize(5);
-        let items: Vec<String> = (0..n).map(|i| format!("段落{i}_{}", rng.usize(99))).collect();
+        let items: Vec<String> = (0..n)
+            .map(|i| format!("段落{i}_{}", rng.usize(99)))
+            .collect();
         let fm = format!("{bom}---{eol}title: keep{eol}---{eol}{eol}");
         let src = format!("{fm}{}{eol}", items.join(&format!("{eol}{eol}")));
         let from = rng.usize(n);
@@ -174,13 +178,18 @@ fn prop_merge_spans_binary_search_equiv_and_tagged_close_fence_recovery() {
         let merged = merge_spans(raw.clone());
         // Strictly sorted and non-overlapping
         for w in merged.windows(2) {
-            assert!(w[0].end < w[1].start, "merged not disjoint/sorted: {merged:?}");
+            assert!(
+                w[0].end < w[1].start,
+                "merged not disjoint/sorted: {merged:?}"
+            );
         }
         // Idempotent
         assert_eq!(merge_spans(merged.clone()), merged);
         // Pointwise equivalence with brute-force over non-empty spans
         for pos in 0..max_len {
-            let brute = raw.iter().any(|r| r.end > r.start && pos >= r.start && pos < r.end);
+            let brute = raw
+                .iter()
+                .any(|r| r.end > r.start && pos >= r.start && pos < r.end);
             let fast = find_containing_range(pos, &merged).is_some();
             assert_eq!(brute, fast, "mismatch at pos={pos}");
         }
@@ -199,7 +208,11 @@ fn prop_merge_spans_binary_search_equiv_and_tagged_close_fence_recovery() {
         }
         doc.push_str("### 结尾\n");
         let ranges = scan_code_fence_ranges(&doc, 0);
-        assert_eq!(ranges.len(), cnt, "expected {cnt} separate fences for doc:\n{doc}");
+        assert_eq!(
+            ranges.len(),
+            cnt,
+            "expected {cnt} separate fences for doc:\n{doc}"
+        );
         let parsed = parse_markdown(&doc);
         for r in &ranges {
             assert!(r.start <= r.end && r.end <= doc.len());
@@ -259,10 +272,18 @@ fn prop_graph_invariants_pagerank_betweenness_clusters_and_unclosed_backtick() {
 
         // Cluster partition conservation
         let sum_members: usize = g.clusters.iter().map(|c| c.node_count).sum();
-        assert_eq!(sum_members, g.nodes.len(), "trial {trial}: cluster count drift");
+        assert_eq!(
+            sum_members,
+            g.nodes.len(),
+            "trial {trial}: cluster count drift"
+        );
 
         // PageRank mean over Note nodes == 1.0 (tolerance covers 3-decimal rounding)
-        let notes: Vec<_> = g.nodes.iter().filter(|x| x.kind == core_model::GraphNodeKind::Note).collect();
+        let notes: Vec<_> = g
+            .nodes
+            .iter()
+            .filter(|x| x.kind == core_model::GraphNodeKind::Note)
+            .collect();
         let pr_sum: f64 = notes.iter().map(|x| x.pagerank).sum();
         assert!(
             (pr_sum - notes.len() as f64).abs() <= 0.05,
@@ -271,7 +292,9 @@ fn prop_graph_invariants_pagerank_betweenness_clusters_and_unclosed_backtick() {
         );
         for node in &g.nodes {
             assert!(node.pagerank.is_finite() && node.pagerank >= 0.0);
-            assert!(node.betweenness.is_finite() && node.betweenness >= 0.0 && node.betweenness <= 1.0);
+            assert!(
+                node.betweenness.is_finite() && node.betweenness >= 0.0 && node.betweenness <= 1.0
+            );
             assert!(g.clusters.iter().any(|c| c.id == node.cluster_id));
         }
     }
@@ -281,7 +304,11 @@ fn prop_graph_invariants_pagerank_betweenness_clusters_and_unclosed_backtick() {
     let cache = tempdir().unwrap();
     let vault = VaultManager::open_with_cache_dir(root.path(), cache.path()).unwrap();
     vault
-        .write_text_atomic(&RelPath::parse("量子拓扑协议.md").unwrap(), "# 量子拓扑协议\n", None)
+        .write_text_atomic(
+            &RelPath::parse("量子拓扑协议.md").unwrap(),
+            "# 量子拓扑协议\n",
+            None,
+        )
         .unwrap();
     vault
         .write_text_atomic(
@@ -293,6 +320,10 @@ fn prop_graph_invariants_pagerank_betweenness_clusters_and_unclosed_backtick() {
     let mut store = IndexStore::open(&vault.index_db_path()).unwrap();
     store.sync_vault(&vault).unwrap();
     let sug = core_graph::suggest_for_note(&store, "量子拓扑协议.md", 10).unwrap();
-    assert_eq!(sug.unlinked_mentions.len(), 1, "unclosed inline span swallowed paragraph 2!");
+    assert_eq!(
+        sug.unlinked_mentions.len(),
+        1,
+        "unclosed inline span swallowed paragraph 2!"
+    );
     assert_eq!(sug.unlinked_mentions[0].matched_text, "量子拓扑协议");
 }

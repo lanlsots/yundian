@@ -258,14 +258,12 @@ pub fn scan_code_fence_ranges(src: &str, body_offset: usize) -> Vec<Span> {
                                 open = None;
                             } else if open_len == 3
                                 && count == 3
-                                && info
-                                    .bytes()
-                                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'+' | b'-'))
+                                && info.bytes().all(|b| {
+                                    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'+' | b'-')
+                                })
                             {
-                                let is_md_wrap = matches!(
-                                    open_lang.as_str(),
-                                    "markdown" | "md" | "gfm" | "mdx"
-                                );
+                                let is_md_wrap =
+                                    matches!(open_lang.as_str(), "markdown" | "md" | "gfm" | "mdx");
                                 if is_md_wrap
                                     && has_paired_inner_bare_fence(body, &lines, idx, ch, count)
                                 {
