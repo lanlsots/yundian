@@ -510,7 +510,7 @@ checksum = "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b"
 
 [[package]]
 name = "core-graph"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "core-index",
  "core-model",
@@ -546,7 +546,7 @@ dependencies = [
 
 [[package]]
 name = "core-index"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "blake3",
  "core-model",
@@ -560,7 +560,7 @@ dependencies = [
 
 [[package]]
 name = "core-model"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -569,7 +569,7 @@ dependencies = [
 
 [[package]]
 name = "core-parser"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "core-model",
  "pulldown-cmark",
@@ -579,7 +579,7 @@ dependencies = [
 
 [[package]]
 name = "core-query"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "core-index",
  "core-model",
@@ -592,7 +592,7 @@ dependencies = [
 
 [[package]]
 name = "core-search"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "core-index",
  "core-model",
@@ -604,7 +604,7 @@ dependencies = [
 
 [[package]]
 name = "core-vault"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "blake3",
  "core-model",
@@ -4738,7 +4738,7 @@ dependencies = [
 
 [[package]]
 name = "yundian-desktop"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "core-graph",

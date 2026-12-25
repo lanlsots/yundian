@@ -286,7 +286,7 @@ npm --prefix apps/desktop test
 
 ## 变更日志（Changelog）
 
-### Unreleased（`v0.1.0` 之后）
+### v0.2.0（2026-12-25）
 
 #### 新增
 - **独立 `.md` / `.markdown` 阅读器与默认文件关联**：`bundle.fileAssociations`、`HKCU` 免管理员一键注册（`file_assoc_status` / `file_assoc_register`）、`tauri-plugin-single-instance` 冷/热双击转发、`Ctrl+O` 选择器、白名单 `standalone_read` / `standalone_save` 及「打开所在目录作为知识库」。
@@ -314,7 +314,7 @@ npm --prefix apps/desktop test
 - [ ] CLI / MCP Server 复用 Core Workspace
 - [ ] 更多数据库字段类型与视图（画廊 / 时间线）
 
-> 当前版本基线 **v0.1.0**（`main` 分支包含上述 Unreleased 全部更新），欢迎提交 Issue 与 PR。
+> 当前版本 **v0.2.0**，欢迎提交 Issue 与 PR。
 
 ## 参与贡献
 
