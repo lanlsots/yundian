@@ -1,0 +1,152 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify tag matches app versions
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $expected = $tag.TrimStart('v')
+          $tauriVer = (Get-Content -Raw "src-tauri/tauri.conf.json" | ConvertFrom-Json).version
+          $cargoToml = Get-Content -Raw "Cargo.toml"
+          if ($cargoToml -notmatch '(?ms)^\[workspace\.package\].*?^version\s*=\s*"([^"]+)"') {
+            throw "Failed to parse version from Cargo.toml [workspace.package]"
+          }
+          $cargoVer = $Matches[1]
+          $pkgVer = (Get-Content -Raw "apps/desktop/package.json" | ConvertFrom-Json).version
+          Write-Host "Tag=$tag Expected=$expected Cargo=$cargoVer Tauri=$tauriVer Package=$pkgVer"
+          if ($tauriVer -ne $expected -or $cargoVer -ne $expected -or $pkgVer -ne $expected) {
+            throw "Version mismatch: tag=$tag, Cargo.toml=$cargoVer, tauri.conf.json=$tauriVer, package.json=$pkgVer"
+          }
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install frontend dependencies
+        run: npm --prefix apps/desktop ci
+
+      - name: Frontend typecheck and unit tests
+        run: |
+          npm --prefix apps/desktop run typecheck
+          npm --prefix apps/desktop test
+
+      - name: Rust format, clippy, and tests
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test --workspace
+
+      - name: Build Windows NSIS installer and executable
+        run: npx --yes @tauri-apps/cli@2 build --bundles nsis
+
+      - name: Stage release assets and compute SHA-256 checksums
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "release-assets" | Out-Null
+          $setup = Get-ChildItem "target/release/bundle/nsis/Yundian_*_x64-setup.exe" | Select-Object -First 1
+          if (-not $setup) { throw "NSIS installer not found in target/release/bundle/nsis/" }
+          $exe = Get-Item "target/release/yundian-desktop.exe"
+          Copy-Item $setup.FullName -Destination "release-assets/$($setup.Name)" -Force
+          Copy-Item $exe.FullName -Destination "release-assets/yundian-desktop.exe" -Force
+
+          $setupHash = (Get-FileHash -Algorithm SHA256 "release-assets/$($setup.Name)").Hash
+          $exeHash = (Get-FileHash -Algorithm SHA256 "release-assets/yundian-desktop.exe").Hash
+          @(
+            "$setupHash  $($setup.Name)",
+            "$exeHash  yundian-desktop.exe"
+          ) | Set-Content -Encoding utf8 "release-assets/SHA256SUMS.txt"
+
+          "SETUP_NAME=$($setup.Name)" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "SETUP_SIZE=$($setup.Length)" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "SETUP_HASH=$setupHash" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "EXE_SIZE=$($exe.Length)" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "EXE_HASH=$exeHash" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: yundian-windows-x64
+          path: release-assets/*
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $prerelease = $tag -match '-'
+
+          $gen = gh api "repos/$env:GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$tag" | ConvertFrom-Json
+          $notes = @"
+          ## Yundian（云点）$tag
+
+          ### 下载说明（Windows x64）
+
+          | 文件 | 说明 | 大小 | SHA-256 |
+          | --- | --- | --- | --- |
+          | ``$env:SETUP_NAME`` | **推荐**：NSIS 安装包（仅当前用户安装，中/英文） | $env:SETUP_SIZE bytes | ``$env:SETUP_HASH`` |
+          | ``yundian-desktop.exe`` | 免安装单文件可执行程序（需系统已安装 WebView2） | $env:EXE_SIZE bytes | ``$env:EXE_HASH`` |
+
+          > 提示：若 Windows 构建未进行代码签名，首次运行触发 SmartScreen 时可点击「更多信息 → 仍要运行」，并建议核对 ``SHA256SUMS.txt``。
+
+          ---
+
+          $($gen.body)
+          "@
+          $notes | Set-Content -Encoding utf8 "release-notes.md"
+
+          $assets = @(
+            "release-assets/$env:SETUP_NAME#$env:SETUP_NAME (Windows Installer)",
+            "release-assets/yundian-desktop.exe#yundian-desktop.exe (Portable EXE)",
+            "release-assets/SHA256SUMS.txt#SHA256SUMS.txt"
+          )
+
+          $exists = $false
+          try {
+            gh release view "$tag" --repo "$env:GITHUB_REPOSITORY" *> $null
+            $exists = ($LASTEXITCODE -eq 0)
+          } catch {
+            $exists = $false
+          }
+          if ($exists) {
+            gh release upload "$tag" @assets --repo "$env:GITHUB_REPOSITORY" --clobber
+            gh release edit "$tag" --repo "$env:GITHUB_REPOSITORY" --notes-file "release-notes.md"
+          } else {
+            $argsList = @("create", $tag) + $assets + @(
+              "--repo", $env:GITHUB_REPOSITORY,
+              "--verify-tag",
+              "--title", "Yundian $tag（云点）",
+              "--notes-file", "release-notes.md"
+            )
+            if ($prerelease) { $argsList += "--prerelease" }
+            gh release @argsList
+          }
