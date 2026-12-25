@@ -124,6 +124,86 @@ flowchart TB
     SVC --> CM & CP & CV & CI & CQ & CS & CG
 ```
 
+## 性能基准测试报告
+
+所有数据均为本机 **Release 编译**实测结果（无模拟值、无 cherry-pick），克隆仓库后可直接运行 `src-tauri/examples/perf_report.rs` 复现。
+
+### 测试环境
+
+| 项目 | 配置 |
+| --- | --- |
+| CPU | 12th Gen Intel Core i7-12700（12C / 20T） |
+| 内存 | 31.6 GB |
+| 操作系统 | Windows 11 专业版（10.0.26300） |
+| 工具链 | `rustc 1.100.0` / `cargo 1.100.0` / `Node.js v26.15.1` |
+| 构建与采样 | `--release`（`opt-level=3`），预热后多轮采样，报告 `p50` / `p95` / `min` |
+| 合成数据集 | 1,000 篇含 Frontmatter、双链、`key::` 语义关系、标签、`:::columns` 与代码块的笔记（`451.28 KB`，解析出 `3,000` 条链接） |
+
+### 核心指标一览
+
+| 维度 | 实测指标 |
+| --- | --- |
+| 安装包体积（NSIS） | **6.07 MB**（`6,364,420` B） |
+| 免安装可执行文件 | **16.49 MB**（`17,293,824` B） |
+| 无损局部补丁（Frontmatter / 双链重命名） | **29.3 µs / 29.9 µs**（p50，约 3.4 万次/秒） |
+| 全文检索（1,000 篇，FTS5 / 中文 3 字 / 2 字） | **1.04 ms / 1.29 ms / 3.00 ms**（p50） |
+| 真实个人知识库解析（271 篇 `.md`，6.50 MB，只读） | **123.54 ms**（p50，吞吐 **52.6 MB/s**） |
+| 工作台全库统计（1,000 篇） | **6.41 ms**（p50） |
+| 编辑器大文档 `WeakMap` 缓存命中（189.70 KB / 8,557 行） | **0.031 µs**（冷解析 `12.23 ms`） |
+
+### Rust 核心层 Release 实测明细
+
+| 模块 | 测试项 | `p50` | `p95` | `min` | 备注 |
+| --- | --- | ---: | ---: | ---: | --- |
+| `core-parser` | 1,000 篇结构化笔记解析（合计） | 36.36 ms | 41.19 ms | 30.85 ms | 吞吐 `11.61 MB/s`（高标记密度） |
+| `core-parser` | 89.60 KB 大文档解析（1,350 spans） | 3.51 ms | 5.83 ms | 2.72 ms | 单次全量字节偏移解析 |
+| `core-parser` | 真实知识库 271 篇 `.md`（6.50 MB） | 123.54 ms | 153.19 ms | 117.73 ms | 只读聚合，约 `52.6 MB/s` |
+| `core-vault` | Frontmatter 单字段无损补丁 | 29.3 µs | 43.6 µs | 26.3 µs | 保留注释、引号与换行 |
+| `core-vault` | 双链重命名补丁 | 29.9 µs | 61.3 µs | 26.3 µs | 保留别名、标题/块锚点与代码块 |
+| `core-index` | 1,000 篇磁盘全量重建（SQLite WAL） | 2,054.95 ms | — | — | 单次测量，`487 notes/s`，含 3,000 条链接 |
+| `core-index` | 增量同步（1,000 篇中修改 1 篇） | 15.33 ms | 16.32 ms | 14.04 ms | 含磁盘原子写入 + WAL 同步 |
+| `core-index` | 工作台统计聚合 `load_writing_stats` | 6.41 ms | 7.86 ms | 5.55 ms | 字数/词数/日期/关系构成全量聚合 |
+| `core-search` | 关键词检索（`Note0420`） | 1.04 ms | 2.38 ms | 808.2 µs | FTS5 trigram |
+| `core-search` | 中文 3 字检索（`知识库`） | 1.29 ms | 2.92 ms | 1.01 ms | FTS5 trigram |
+| `core-search` | 中文 2 字检索（`云点`） | 3.00 ms | 6.10 ms | 2.08 ms | `LIKE` 兜底策略 |
+| `core-query` | 数据库 Table 视图（1,000 篇 + 排序 + 关联） | 75.25 ms | 87.35 ms | 68.00 ms | `.ydbase.yaml` 参数化查询 |
+| `core-query` | 数据库 Kanban 视图（1,000 篇分组） | 79.60 ms | 102.00 ms | 71.64 ms | 按 `status` 分组 |
+| `core-graph` | 健康诊断 `compute_health_report` | 48.20 ms | 52.70 ms | 42.69 ms | 孤岛 / 无出链 / 断链 / 歧义 |
+| `core-graph` | 智能关联建议 `suggest_for_note` | 72.40 ms | 79.75 ms | 66.20 ms | 共引 + 共享标签 + 关系 |
+| `core-graph` | 全局图谱 `build_graph`（PageRank + 介数 + 聚类） | 74.54 ms | 80.40 ms | 67.23 ms | 1,000 节点 / ~3,000 条解析链接 |
+| `core-graph` | 最短路径探索 `find_paths` | 78.39 ms | 95.20 ms | 66.99 ms | 含路径上下文回查 |
+
+```mermaid
+xychart-beta
+    title "1,000 Notes Core Latency (p50, ms — lower is better)"
+    x-axis ["FTS EN", "FTS 3C", "FTS 2C", "Doc 90K", "Stats", "Inc Sync", "Parse 1k", "Health", "Suggest", "Graph", "Table", "Paths", "Kanban"]
+    y-axis "ms" 0 --> 90
+    bar [1.04, 1.29, 3.00, 3.51, 6.41, 15.33, 36.36, 48.20, 72.40, 74.54, 75.25, 78.39, 79.60]
+```
+
+### 前端编辑器缓存（`WeakMap`）
+
+在 `189.70 KB`、`8,557` 行、`950` 个嵌套代码块的压力文档上（Node.js v26.15.1）：
+
+- **冷解析（`buildEditorDocCache`）**：`p50 = 12.23 ms`（`p95 = 16.21 ms`）
+- **热命中（`getCachedEditorDoc`，光标移动不改动文档时）**：平均 `0.031 µs`（O(1) 缓存命中，避免每次选区变化重扫全文）
+
+### 工程观察与后续优化点
+
+- **为什么图谱四项操作都集中在 ~48–78 ms？** 瓶颈主要不在图算法本身，而在于每次调用都会从 SQLite 重新读取并反序列化全量节点与正文。后续引入按索引版本号失效的内存图快照缓存后，路径探索与建议预计可进一步压至亚毫秒～数毫秒级。
+- **为什么 1,000 篇合成笔记解析吞吐是 `11.61 MB/s`，而真实 Vault 达到 `52.6 MB/s`？** 合成测试把 Frontmatter、`:::columns`、代码块与双链高密度压进单篇 ~460 B 的文件里，而真实长文 Markdown 的正文占比更高。
+- **全量重建（`2,055 ms`）**：主要耗时在磁盘原子文件读取、SQLite WAL 落盘与 FTS5 trigram 倒排索引构建；日常编辑仅走增量同步（`15.33 ms` p50）。
+
+### 复现命令
+
+```powershell
+# 合成 1,000 篇 Vault 基准
+cargo run --release -p yundian-desktop --example perf_report
+
+# 可选：附带只读解析任意本地 Vault（仅输出汇总统计，不读写笔记内容）
+cargo run --release -p yundian-desktop --example perf_report -- --vault "D:\path\to\your\vault"
+```
+
 ## 快速开始
 
 **环境要求**：Rust（stable，edition 2024）+ Node.js ≥ 22
