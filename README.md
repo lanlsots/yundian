@@ -32,14 +32,32 @@ Yundian 是一款**开源、本地优先**的结构化笔记软件：
 
 ### ✍️ 编辑器
 
-- **CodeMirror 6 Live Preview**：写作即渲染，原生支持 **KaTeX 公式**与 **Mermaid 图表**
-- **`/` 斜杠菜单**：类 Notion 的快捷块插入
-- **块级拖拽**：基于 dnd-kit 的顶层块拖拽与跨栏移动
-- **多栏布局**：开放语法 `:::columns`（2–4 栏），可视化调栏宽，宽度写回为局部字节补丁
+- **CodeMirror 6 Live Preview**：写作即渲染，原生支持 **KaTeX 公式**与 **Mermaid 图表**（含流程图、时序图、思维导图、甘特图、饼图、状态图、ER 图等），非焦点行自动隐藏语法标记，并保护中文 IME 预编辑态
+- **三模式无损切换**：`实时 / 源码 / 纯阅读`（`Ctrl+Shift+M`），基于 CodeMirror `Compartment` 动态切换，不销毁编辑器实例、不丢失撤销栈
+- **页内查找与替换**：`Ctrl+F` / `Ctrl+H`（`@codemirror/search`），支持中英文界面与深浅双主题高亮
+- **专注写作模式**：`Ctrl+\` 一键隐藏左右外侧栏，沉浸写作
+- **排版与语法辅助**：可视化语法工具栏、内容区可配置左/右侧大纲、`/` 斜杠菜单（含模板动态注入）、顶层块拖拽重排与跨栏移动
+- **多栏布局**：开放语法 `:::columns`（2–4 栏），可视化拖拽分隔线调栏宽，宽度写回为局部字节补丁
 - **Frontmatter 属性卡片**：点击即改，局部 Span Patch 写回，不触碰其余正文
-- **Obsidian 语法兼容**：`[[wikilink|别名]]`、`[[笔记#标题]]`、`[[笔记#^块id]]`、`![[嵌入]]`、`#嵌套/标签`、Callout
+- **Obsidian 语法兼容**：`[[wikilink|别名]]`、`[[笔记#标题]]`、`[[笔记#^块id]]`、`![[嵌入]]`、`#嵌套/标签`、Callout 卡片、`key:: [[关联]]` 内联语义双链
 - **图片剪贴板粘贴**：截图直接粘贴为本地资源文件
 - 深浅双主题 + 跟随系统，中英文 i18n
+
+### 📄 独立 Markdown 阅读与工作区
+
+- **单篇 `.md` / `.markdown` 秒开编辑**：无需先创建知识库，支持 `Ctrl+O`、欢迎页按钮、命令面板或直接双击打开；顶栏一键「打开所在目录作为知识库」
+- **默认阅读器关联**：NSIS 安装包原生声明 `.md` / `.markdown` 关联；设置页亦支持免管理员写入当前用户 `HKCU` 注册表并一键跳转 Windows 默认应用设置确认
+- **单实例转发**：基于 `tauri-plugin-single-instance`，双击打开新文件时自动复用已有窗口新标签并置前
+- **欢迎页「跳过」& 全局原生拖拽**：无项目时可跳过直达空白工作区（随时进入设置或拖入文件）；支持在欢迎页、空白区、独立阅读与 Vault 内直接拖入 `.md` / `.markdown` 文件或文件夹（基于 Rust `WindowEvent::DragDrop` 真实 OS 事件校验与白名单授权）
+- **侧边栏文件树**：实时筛选框、A–Z / Z–A 排序切换、全部折叠、跨文件夹拖拽移动（可选自动同步全库双链）、右键上下文菜单
+- **标签页、分屏与会话记忆**：未保存蓝点 / 冲突黄点、中键关闭与右键菜单（关闭其他 / 关闭右侧 / 右侧分屏打开）；支持笔记只读预览 / 数据库 / 图谱左右分屏对照；按 Vault 持久化标签、分屏、目录展开状态与侧栏布局；支持前进 / 后退导航历史（`Alt+←/→` 及鼠标侧键）
+
+### 🗂️ 知识工作流（日记 / 模板 / 回收站 / 命令面板）
+
+- **每日笔记（Daily Notes）**：支持自定义日记目录（默认 `Daily`），通过 `Ctrl+Shift+D`、侧栏按钮、命令面板或工作台日历空日期一键创建/打开
+- **模板系统（Templates）**：扫描模板目录（默认 `Templates`），支持 `{{date}}` / `{{time}}` / `{{title}}` 变量替换；存在 `daily.md` / `日记.md` 时新建日记自动套用，`/` 斜杠菜单可动态插入模板
+- **可视化回收站**：软删除至 `.yundian-trash/` 并通过 `.manifest.json` 记录原路径，支持列表查看、一键恢复（遇重名自动追加 `(recovered)` 后缀）、单条彻底删除与清空
+- **命令面板增强（`Ctrl+K`）**：零输入展示最近打开笔记与常用命令，支持 `>` 命令实时模糊过滤、`tag:` / `path:` / `>` 快捷筛选胶囊，以及安全转义的 `<mark>` 命中高亮
 
 ### 🗄️ 数据库（`.ydbase.yaml`）
 
@@ -64,7 +82,8 @@ views:
 ```
 
 - 字段类型：`text / number / select / multi_select / checkbox / date / url / relation`
-- 视图：`table` / `kanban`，支持排序、参数化 SQL 过滤（`and / or / eq / contains / gt / has_any …`）
+- 视图：`table` / `kanban`，支持**列头循环排序**、可视化**条件筛选栏**（直连 `core-query` 参数化 SQL：`and / or / eq / contains / gt / has_any …`）
+- **可视化 Schema 编辑**：无需手改 YAML，即可通过弹窗增删改属性（含 `select` 彩色选项）及管理 Table / Kanban 视图与 `group_by`；表格末列支持 `+` 快速新增属性、行悬停移入回收站
 - 支持**页内嵌入** `![[xxx.ydbase.yaml]]` 与**跨文件夹虚拟查询**
 - 单元格编辑、新建行均经 schema 校验后写回为 Markdown 局部补丁
 
@@ -83,17 +102,34 @@ views:
 
 ### 📊 工作台
 
-可自定义 widget 仪表盘：核心统计、写作日历、趋势 / 柱状 / 饼图、双链分解、标签 Top、Hub 笔记、最近更新等，一眼掌握整库状态。
+可自定义拖拽布局的 widget 仪表盘：核心统计、写作日历热力图（点击空日期可一键创建当日日记）、趋势 / 柱状 / 饼图、双链构成、标签 Top、Hub 笔记、最近更新等，一眼掌握整库状态。侧边栏还内置 **5 套可切换文件图标风格**。
 
 ### 🗄️ 可靠性工程
 
 | 能力 | 说明 |
 |---|---|
+| 瞬时启动 | 移除阻塞启动动画，同步读取主题偏好 + 并行初始化 + 懒加载图谱/工作台/数据库/分屏模块，原生窗口约百毫秒级可见 |
 | 无损写回 | 所有修改（属性、栏宽、重命名、双链插入）均为局部字节补丁，非目标区域逐字节不变 |
-| 并发保护 | 保存携带 `expected_sha`，冲突即报，不静默覆盖 |
+| 并发与退出保护 | 保存携带 `expected_sha` 冲突即报；窗口关闭前 `onCloseRequested` 自动 flush 未保存改动（含 `1500ms` 超时兜底与权限校验，不锁死关闭按钮） |
+| 独立文件安全模型 | 独立 `.md` 仅允许 OS 启动参数、单实例转发、系统文件选择器与真实 `WindowEvent::DragDrop` 批准的规范化路径进入白名单 |
 | 文件监听 | 外部变更实时推送，自带 Echo 回环抑制 |
-| 增量索引 | SQLite WAL 增量更新 + 一键全量重建 + 断链重解析 |
-| 安全边界 | 外链仅放行 `http / https / mailto`，路径遍历严格拒绝 |
+| 回收站与增量索引 | `.yundian-trash/.manifest.json` 路径穿越防护；SQLite WAL 增量更新 + 一键全量重建 + 断链重解析 |
+| 安全边界 | 外链仅放行 `http / https / mailto`，路径遍历与 Windows 保留名严格拒绝 |
+
+### ⌨️ 常用快捷键
+
+| 快捷键 | 功能 |
+| --- | --- |
+| `Ctrl+K` / `Ctrl+P` | 打开搜索与命令面板 |
+| `Ctrl+O` | 打开单篇 `.md` / `.markdown` 文件 |
+| `Ctrl+F` / `Ctrl+H` | 页内查找 / 替换 |
+| `Ctrl+Shift+M` | 循环切换 实时 / 源码 / 纯阅读 模式 |
+| `Ctrl+\` | 切换专注写作模式 |
+| `Ctrl+Shift+D` | 打开或创建今日日记 |
+| `Ctrl+Shift+G` | 打开知识图谱 |
+| `Ctrl+Shift+H` | 打开工作台 |
+| `Ctrl+,` | 打开设置（主题、图标、大纲位置、默认 `.md` 阅读器等） |
+| `Alt+←` / `Alt+→`（或鼠标侧键） | 标签浏览历史后退 / 前进 |
 
 ## 架构
 
@@ -143,8 +179,8 @@ flowchart TB
 
 | 维度 | 实测指标 |
 | --- | --- |
-| 安装包体积（NSIS） | **6.07 MB**（`6,364,420` B） |
-| 免安装可执行文件 | **16.49 MB**（`17,293,824` B） |
+| 安装包体积（NSIS） | **6.07 MB**（`6,364,420` B，`v0.1.0` 基准时点；当前最新开发构建 **6.26 MB** / `6,559,207` B） |
+| 免安装可执行文件 | **16.49 MB**（`17,293,824` B，`v0.1.0` 基准时点；当前最新开发构建 **16.85 MB** / `17,666,048` B） |
 | 无损局部补丁（Frontmatter / 双链重命名） | **29.3 µs / 29.9 µs**（p50，约 3.4 万次/秒） |
 | 全文检索（1,000 篇，FTS5 / 中文 3 字 / 2 字） | **1.04 ms / 1.29 ms / 3.00 ms**（p50） |
 | 真实个人知识库解析（271 篇 `.md`，6.50 MB，只读） | **123.54 ms**（p50，吞吐 **52.6 MB/s**） |
@@ -232,7 +268,10 @@ npm --prefix apps/desktop test
 ## 项目结构
 
 ```
-├── apps/desktop/        # React 19 + Vite 前端（编辑器 / 图谱 / 数据库 / 工作台）
+├── apps/desktop/        # React 19 + Vite 前端（编辑器 / 图谱 / 数据库 / 工作台 / 分屏）
+│   └── src/
+│       ├── components/  # Editor / Database(SchemaModal) / Graph / Workbench / Split / Modals(TrashModal)
+│       └── store/       # useAppStore / templates / workspaceSession
 ├── crates/
 │   ├── core-model/      # 领域模型与共享 DTO（零 IO 依赖）
 │   ├── core-parser/     # UTF-8 字节偏移解析器
@@ -241,18 +280,41 @@ npm --prefix apps/desktop test
 │   ├── core-query/      # .ydbase.yaml 数据库引擎
 │   ├── core-search/     # FTS5 全文检索（可插拔）
 │   └── core-graph/      # 图谱构建 / 路径 / 健康诊断
-├── src-tauri/           # Tauri 2 桌面壳与命令层
+├── src-tauri/           # Tauri 2 桌面壳（单实例转发 / 原生拖拽 / HKCU 文件关联 / IPC 命令层）
 └── tests/fixtures/      # 样本 Vault（含示例笔记与数据库）
 ```
+
+## 变更日志（Changelog）
+
+### Unreleased（`v0.1.0` 之后）
+
+#### 新增
+- **独立 `.md` / `.markdown` 阅读器与默认文件关联**：`bundle.fileAssociations`、`HKCU` 免管理员一键注册（`file_assoc_status` / `file_assoc_register`）、`tauri-plugin-single-instance` 冷/热双击转发、`Ctrl+O` 选择器、白名单 `standalone_read` / `standalone_save` 及「打开所在目录作为知识库」。
+- **欢迎页「跳过」与全局原生拖拽打开**：欢迎页新增「跳过，先直接进入」直达无侧栏空白工作区；后端接入 `WindowEvent::DragDrop` 识别 `.md`/`.markdown` 文件与文件夹，前端新增全局实心底虚线拖拽遮罩与跨页 Toast；命令面板补充「打开本地 Vault」。
+- **编辑器与浏览体验（P0）**：`@codemirror/search` 页内查找替换（`Ctrl+F` / `Ctrl+H`）、`Compartment` 三模式切换（实时 / 源码 / 阅读，`Ctrl+Shift+M`）、专注模式（`Ctrl+\`）、按 Vault 持久化会话、前进/后退导航历史（`Alt+←/→` 及鼠标侧键）、侧栏筛选/排序/折叠/拖拽移动/右键菜单、标签页脏状态点/中键关闭/右键菜单及左右分屏对照（`SecondaryPane`）。
+- **知识工作流与数据库可视化（P1）**：可视化回收站（`trash_list` / `trash_restore` / `trash_purge` + `TrashModal`，含路径穿越防护与重名恢复后缀）、每日笔记（`Daily/YYYY-MM-DD.md`，`Ctrl+Shift+D`）与模板系统（`Templates/` + `{{date}}`/`{{time}}`/`{{title}}` + `/` 菜单动态注入）、命令面板重构（`>` 命令过滤、最近打开、`tag:`/`path:` 胶囊、`<mark>` 命中高亮）、数据库 `SchemaModal`、表头排序、末列 `+` 新增属性、行悬停删除与参数化 SQL 条件筛选栏。
+
+#### 变更与修复
+- **瞬时启动优化**：移除 `SplashScreen`，`index.html` 同步读取主题偏好，`GraphView` / `WorkbenchView` / `DatabaseView` / `SecondaryPane` 改为 `React.lazy` 按需加载，`boot()` 并行非阻塞读取设置与待打开外部文件。
+- **修复无法关闭窗口 Bug**：在 `src-tauri/capabilities/default.json` 补齐 `"core:window:allow-close"` 与 `"core:window:allow-destroy"`，并加固 `App.tsx` `onCloseRequested`（`disposed`、`allowForceClose`、`1500ms` 保存超时与 `close()` 兜底）。
+- **细节与回归修复**：修复窄分屏下 `.yd-outline-fab` 与查找面板重叠、右键数据库分屏误切主标签、工作台图表暗色对比度与 React key 警告、命令面板 `>` 模式过滤失效、`take_pending_external_files` 空值防护、拖拽遮罩透底与空白工作区按钮换行等问题。
+
+### v0.1.0（2026-12-25）
+
+- 首个开源版本发布：M0–M2 桌面壳、Live Preview、斜杠菜单、块拖拽、多栏布局、`.ydbase` 数据库、双链重命名、中文全文检索、语义知识图谱、工作台统计与 5 套文件图标、Release 基准测试报告与 Windows CI/Release 工作流。
 
 ## 路线图
 
 - [x] M0–M2：Tauri 桌面壳、Live Preview 编辑器、斜杠菜单、块拖拽、多栏布局、`.ydbase` 数据库、双链重命名、中文全文检索、图谱与工作台
+- [x] P0 核心体验：页内查找替换、三模式无损切换、专注模式、会话记忆与导航历史、侧栏增强、标签右键与左右分屏对照
+- [x] P1 工作流闭环：可视化回收站、每日笔记与模板、命令面板增强、数据库 Schema 可视化编辑/排序/筛选
+- [x] 桌面集成：`.md` / `.markdown` 默认文件关联、独立阅读模式、欢迎页跳过、全局原生拖拽打开与无启动页秒开
+- [ ] P2 体验打磨：图谱内存快照缓存、可拖拽面板宽度、HTML/PDF/MD 导出、快捷键速查面板、可选更新检查
 - [ ] 可插拔搜索引擎：`tantivy-jieba` 中文分词 + `sqlite-vec` 向量检索
 - [ ] CLI / MCP Server 复用 Core Workspace
 - [ ] 更多数据库字段类型与视图（画廊 / 时间线）
 
-> 当前版本 **v0.1.0**，欢迎提交 Issue 与 PR。
+> 当前版本基线 **v0.1.0**（`main` 分支包含上述 Unreleased 全部更新），欢迎提交 Issue 与 PR。
 
 ## 参与贡献
 

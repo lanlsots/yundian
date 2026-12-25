@@ -39,6 +39,15 @@
       "icons/128x128.png",
       "icons/icon.ico"
     ],
+    "fileAssociations": [
+      {
+        "ext": ["md", "markdown"],
+        "name": "Markdown Document",
+        "description": "Markdown 文档",
+        "role": "Editor",
+        "mimeType": "text/markdown"
+      }
+    ],
     "windows": {
       "nsis": {
         "installMode": "currentUser",

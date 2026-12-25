@@ -7,6 +7,7 @@ import type {
   DatabaseSpec,
   DatabaseSummary,
   DatabaseViewResult,
+  FileAssocStatusDto,
   GraphEdgeKind,
   GraphHealthReport,
   GraphPathResult,
@@ -22,7 +23,9 @@ import type {
   SearchHit,
   SearchQuery,
   Span,
+  StandaloneNoteDocument,
   TagCount,
+  TrashEntryDto,
   TreeNode,
   VaultInfo,
   VaultWritingStatsDto,
@@ -53,7 +56,13 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
 }
 
 export async function onVaultEvent(
-  event: 'vault://file-changed' | 'vault://error',
+  event:
+    | 'vault://file-changed'
+    | 'vault://error'
+    | 'external-file://open'
+    | 'external-folder://open'
+    | 'drag-drop://state'
+    | 'drag-drop://unsupported',
   cb: (payload: unknown) => void,
 ): Promise<UnlistenFn> {
   if (window.__YUNDIAN_TEST_BRIDGE__?.listen) {
@@ -104,6 +113,10 @@ export const api = {
   noteRename: (oldRelPath: string, newRelPath: string, updateBacklinks: boolean) =>
     call<RenameResult>('note_rename', { oldRelPath, newRelPath, updateBacklinks }),
   noteDelete: (relPath: string) => call<string>('note_delete', { relPath }),
+  trashList: () => call<TrashEntryDto[]>('trash_list'),
+  trashRestore: (trashName: string) => call<string>('trash_restore', { trashName }),
+  trashPurge: (trashName?: string | null) =>
+    call<number>('trash_purge', { trashName: trashName ?? null }),
 
   assetSaveClipboard: (base64Data: string, ext: string) =>
     call<string>('asset_save_clipboard', { base64Data, ext }),
@@ -177,6 +190,19 @@ export const api = {
   getSettings: () => call<AppSettings>('app_get_settings'),
   setSettings: (settings: AppSettings) => call<AppSettings>('app_set_settings', { settings }),
   dialogPickFolder: () => call<string | null>('dialog_pick_folder'),
+  dialogPickMarkdownFile: () => call<string | null>('dialog_pick_markdown_file'),
+  takePendingExternalFiles: () => call<string[]>('take_pending_external_files'),
+  standaloneRead: (absPath: string) =>
+    call<StandaloneNoteDocument>('standalone_read', { absPath }),
+  standaloneSave: (absPath: string, content: string, expectedSha?: string | null) =>
+    call<NoteSaveResult>('standalone_save', {
+      absPath,
+      content,
+      expectedSha: expectedSha ?? null,
+    }),
+  fileAssocStatus: () => call<FileAssocStatusDto>('file_assoc_status'),
+  fileAssocRegister: (openSettings = true) =>
+    call<FileAssocStatusDto>('file_assoc_register', { openSettings }),
   revealInExplorer: (relPath?: string | null) =>
     call<void>('shell_reveal_in_explorer', { relPath: relPath ?? null }),
   openUrl: (url: string) => call<void>('shell_open_url', { url }),

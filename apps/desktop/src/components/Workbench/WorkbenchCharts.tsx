@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, FileText, Flame } from 'lucide-react';
+import { ChevronLeft, ChevronRight, FilePlus2, FileText, Flame } from 'lucide-react';
 import type { Lang } from '../../i18n';
 import type { EdgeKindCountsDto, KeyCountDto, NoteWritingStatDto, TagCount } from '../../lib/types';
+import { useAppStore } from '../../store/useAppStore';
 import {
   CHART_PALETTE,
   type DateBasis,
@@ -57,6 +58,7 @@ export function WritingCalendarWidget({
   lang: Lang;
   onOpenNote: (relPath: string) => void;
 }) {
+  const openDailyNote = useAppStore((s) => s.openDailyNote);
   const now = new Date();
   const todayKey = toLocalDateKey(now.getTime());
   const [basis, setBasis] = useState<DateBasis>('mtime');
@@ -212,8 +214,17 @@ export function WritingCalendarWidget({
           )}
         </div>
         {!selectedBucket ? (
-          <div className="py-8 text-center text-xs text-[var(--text-muted)]">
-            {lang === 'zh-CN' ? '当天暂无新增或修改记录' : 'No notes recorded on this day'}
+          <div className="py-8 flex flex-col items-center justify-center gap-2.5 text-center text-xs text-[var(--text-muted)]">
+            <span>{lang === 'zh-CN' ? '当天暂无新增或修改记录' : 'No notes recorded on this day'}</span>
+            <button
+              type="button"
+              data-testid="wb-cal-create-daily"
+              onClick={() => void openDailyNote(selectedKey)}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)] text-[11.5px] font-medium hover:opacity-90 cursor-pointer"
+            >
+              <FilePlus2 size={12} />
+              <span>{lang === 'zh-CN' ? '创建当日日记' : 'Create daily note'}</span>
+            </button>
           </div>
         ) : (
           <div className="space-y-1 flex-1 max-h-[256px] overflow-y-auto pr-0.5">

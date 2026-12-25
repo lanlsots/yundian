@@ -1,6 +1,8 @@
-import { FolderOpen, RefreshCw, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { CheckCircle2, FileCheck2, FolderOpen, RefreshCw, Trash2, X } from 'lucide-react';
 import { t } from '../../i18n';
-import { api } from '../../lib/ipc';
+import { api, hasBackend } from '../../lib/ipc';
+import type { FileAssocStatusDto } from '../../lib/types';
 import { useAppStore } from '../../store/useAppStore';
 import { FILE_ICON_SETS, IconSetPreview } from '../Sidebar/fileIconSets';
 
@@ -16,9 +18,46 @@ export function SettingsModal() {
   const setOutlineSide = useAppStore((s) => s.setOutlineSide);
   const fileIconSet = useAppStore((s) => s.fileIconSet);
   const setFileIconSet = useAppStore((s) => s.setFileIconSet);
+  const autoUpdateBacklinks = useAppStore((s) => s.autoUpdateBacklinksOnMove);
+  const setAutoUpdateBacklinks = useAppStore((s) => s.setAutoUpdateBacklinksOnMove);
+  const dailyNotesFolder = useAppStore((s) => s.dailyNotesFolder);
+  const setDailyNotesFolder = useAppStore((s) => s.setDailyNotesFolder);
+  const templatesFolder = useAppStore((s) => s.templatesFolder);
+  const setTemplatesFolder = useAppStore((s) => s.setTemplatesFolder);
+  const setTrashModalOpen = useAppStore((s) => s.setTrashModalOpen);
+  const pushToast = useAppStore((s) => s.pushToast);
+
+  const [assocStatus, setAssocStatus] = useState<FileAssocStatusDto | null>(null);
+  const [assocBusy, setAssocBusy] = useState(false);
+
+  useEffect(() => {
+    if (!open || !hasBackend()) return;
+    api
+      .fileAssocStatus()
+      .then(setAssocStatus)
+      .catch(() => setAssocStatus(null));
+  }, [open]);
 
   if (!open) return null;
   const lang = settings.language;
+
+  const handleRegisterAssoc = async () => {
+    setAssocBusy(true);
+    try {
+      const next = await api.fileAssocRegister(true);
+      setAssocStatus(next);
+      pushToast(
+        'success',
+        lang === 'zh-CN'
+          ? '已注册 .md 关联并打开系统默认应用设置'
+          : 'Registered .md association and opened Default Apps settings',
+      );
+    } catch (e) {
+      pushToast('error', String(e));
+    } finally {
+      setAssocBusy(false);
+    }
+  };
 
   return (
     <div
@@ -26,7 +65,7 @@ export function SettingsModal() {
       onMouseDown={() => setOpen(false)}
     >
       <div
-        className="w-full max-w-xl rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden"
+        className="w-full max-w-xl max-h-[86vh] flex flex-col rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden"
         style={{ boxShadow: 'var(--shadow-lg)' }}
         onMouseDown={(e) => e.stopPropagation()}
       >
@@ -41,7 +80,7 @@ export function SettingsModal() {
           </button>
         </div>
 
-        <div className="p-5 space-y-4 text-[13px]">
+        <div className="p-5 space-y-4 text-[13px] overflow-y-auto flex-1">
           <Row label={t(lang, 'theme')}>
             <select
               value={settings.theme}
@@ -135,6 +174,68 @@ export function SettingsModal() {
             </div>
           </Row>
 
+          <Row label={t(lang, 'autoUpdateBacklinksOnMove')}>
+            <input
+              type="checkbox"
+              data-testid="settings-auto-update-links"
+              checked={autoUpdateBacklinks}
+              onChange={(e) => setAutoUpdateBacklinks(e.target.checked)}
+              className="h-4 w-4 accent-[var(--accent)] cursor-pointer"
+            />
+          </Row>
+
+          <Row label={t(lang, 'dailyNotesFolder')}>
+            <input
+              data-testid="settings-daily-folder"
+              value={dailyNotesFolder}
+              onChange={(e) => setDailyNotesFolder(e.target.value)}
+              className="w-36 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 text-xs font-mono outline-none focus:border-[var(--accent-border)]"
+            />
+          </Row>
+
+          <Row label={t(lang, 'templatesFolder')}>
+            <input
+              data-testid="settings-templates-folder"
+              value={templatesFolder}
+              onChange={(e) => setTemplatesFolder(e.target.value)}
+              className="w-36 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 text-xs font-mono outline-none focus:border-[var(--accent-border)]"
+            />
+          </Row>
+
+          <div className="pt-3 border-t border-[var(--border-subtle)] space-y-1.5">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 min-w-0">
+                {assocStatus?.is_default_md ? (
+                  <CheckCircle2 size={14} className="text-[var(--success)] shrink-0" />
+                ) : (
+                  <FileCheck2 size={14} className="text-[var(--text-muted)] shrink-0" />
+                )}
+                <span className="text-[var(--text-secondary)]">{t(lang, 'fileAssocLabel')}</span>
+                {assocStatus?.is_default_md ? (
+                  <span className="text-[11px] px-1.5 py-0.5 rounded bg-[var(--success-soft)] text-[var(--success)]">
+                    {t(lang, 'fileAssocDefault')}
+                  </span>
+                ) : assocStatus?.registered ? (
+                  <span className="text-[11px] px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent)]">
+                    {t(lang, 'fileAssocRegistered')}
+                  </span>
+                ) : null}
+              </div>
+              <button
+                type="button"
+                data-testid="settings-register-md-btn"
+                disabled={assocBusy || assocStatus?.supported === false}
+                onClick={() => void handleRegisterAssoc()}
+                className="px-2.5 py-1 rounded-md border border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)] text-xs font-medium hover:opacity-90 disabled:opacity-45 cursor-pointer shrink-0"
+              >
+                {t(lang, 'fileAssocBtn')}
+              </button>
+            </div>
+            <div className="text-[11px] text-[var(--text-muted)] leading-relaxed">
+              {t(lang, 'fileAssocHint')}
+            </div>
+          </div>
+
           {vault && (
             <div className="pt-3 border-t border-[var(--border-subtle)] space-y-2.5">
               <div>
@@ -172,6 +273,18 @@ export function SettingsModal() {
                 >
                   <RefreshCw size={13} />
                   <span>{t(lang, 'rebuildIndex')}</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="settings-open-trash-btn"
+                  onClick={() => {
+                    setOpen(false);
+                    setTrashModalOpen(true);
+                  }}
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-[var(--border-subtle)] text-xs hover:bg-[var(--bg-hover)] cursor-pointer"
+                >
+                  <Trash2 size={13} />
+                  <span>{t(lang, 'trashTitle')}</span>
                 </button>
               </div>
             </div>

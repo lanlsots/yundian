@@ -1,18 +1,30 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowDownAZ,
+  ArrowUpZA,
+  CalendarDays,
   ChevronDown,
   ChevronRight,
+  Columns2,
+  Copy,
   Database,
   FilePlus2,
+  FolderOpen,
   FolderPlus,
   LayoutDashboard,
+  Link2,
+  Minimize2,
   Network,
   Pencil,
+  Search,
   Trash2,
+  X,
 } from 'lucide-react';
 import { t } from '../../i18n';
+import { api } from '../../lib/ipc';
 import type { TreeNode } from '../../lib/types';
 import { useAppStore } from '../../store/useAppStore';
+import { computeMovedRelPath } from '../../store/workspaceSession';
 import { SidebarFileIcon } from './fileIconSets';
 import yundianLogo from '../../assets/yundian-logo.png';
 
@@ -22,6 +34,46 @@ interface SidebarProps {
   onNewDb: (parentFolder?: string) => void;
   onRename: (node: TreeNode) => void;
   onDelete: (node: TreeNode) => void;
+}
+
+interface CtxMenuState {
+  x: number;
+  y: number;
+  node: TreeNode;
+}
+
+function sortTreeNodes(nodes: TreeNode[], asc: boolean): TreeNode[] {
+  const copy = nodes.map((n) =>
+    n.children.length > 0 ? { ...n, children: sortTreeNodes(n.children, asc) } : n,
+  );
+  copy.sort((a, b) => {
+    // Folders always precede files.
+    if (a.kind === 'folder' && b.kind !== 'folder') return -1;
+    if (a.kind !== 'folder' && b.kind === 'folder') return 1;
+    const cmp = a.name.localeCompare(b.name, 'zh-CN', { numeric: true, sensitivity: 'base' });
+    return asc ? cmp : -cmp;
+  });
+  return copy;
+}
+
+function filterTreeNodes(nodes: TreeNode[], query: string): TreeNode[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return nodes;
+  const out: TreeNode[] = [];
+  for (const node of nodes) {
+    if (node.kind === 'folder') {
+      const matchedChildren = filterTreeNodes(node.children, q);
+      if (node.name.toLowerCase().includes(q) || matchedChildren.length > 0) {
+        out.push({ ...node, children: matchedChildren });
+      }
+    } else if (
+      node.name.toLowerCase().includes(q) ||
+      node.rel_path.toLowerCase().includes(q)
+    ) {
+      out.push(node);
+    }
+  }
+  return out;
 }
 
 export function Sidebar({
@@ -41,25 +93,99 @@ export function Sidebar({
   const openDatabase = useAppStore((s) => s.openDatabase);
   const openGraphTab = useAppStore((s) => s.openGraphTab);
   const openWorkbenchTab = useAppStore((s) => s.openWorkbenchTab);
+  const openDailyNote = useAppStore((s) => s.openDailyNote);
+  const setTrashModalOpen = useAppStore((s) => s.setTrashModalOpen);
+  const openInSplitPane = useAppStore((s) => s.openInSplitPane);
+  const renameFile = useAppStore((s) => s.renameFile);
+  const autoUpdateLinks = useAppStore((s) => s.autoUpdateBacklinksOnMove);
+  const expanded = useAppStore((s) => s.expandedFolders);
+  const toggleFolder = useAppStore((s) => s.toggleExpandedFolder);
+  const setAllExpandedFolders = useAppStore((s) => s.setAllExpandedFolders);
   const fileIconSet = useAppStore((s) => s.fileIconSet);
   const setCommandOpen = useAppStore((s) => s.setCommandOpen);
+  const pushToast = useAppStore((s) => s.pushToast);
 
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({ Projects: true });
   const [sectionOpen, setSectionOpen] = useState({ files: true, dbs: true, tags: true });
+  const [filterText, setFilterText] = useState('');
+  const [sortAsc, setSortAsc] = useState(true);
+  const [dragPath, setDragPath] = useState<string | null>(null);
+  const [dropFolder, setDropFolder] = useState<string | null>(null);
+  const [ctxMenu, setCtxMenu] = useState<CtxMenuState | null>(null);
 
-  const toggleFolder = (rel: string) =>
-    setExpanded((prev) => ({ ...prev, [rel]: !prev[rel] }));
+  useEffect(() => {
+    if (!ctxMenu) return;
+    const close = () => setCtxMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setCtxMenu(null);
+    };
+    window.addEventListener('mousedown', close);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', close);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [ctxMenu]);
+
+  const visibleTree = useMemo(() => {
+    const sorted = sortTreeNodes(tree, sortAsc);
+    return filterTreeNodes(sorted, filterText);
+  }, [tree, sortAsc, filterText]);
+
+  const copyText = (text: string) => {
+    void navigator.clipboard?.writeText(text);
+    pushToast('success', `${t(lang, 'copied')}: ${text}`);
+  };
+
+  const handleDropToFolder = (targetFolder: string, sourceRel?: string) => {
+    const src = sourceRel || dragPath;
+    setDragPath(null);
+    setDropFolder(null);
+    if (!src) return;
+    const nextPath = computeMovedRelPath(src, targetFolder);
+    if (!nextPath) return;
+    void renameFile(src, nextPath, autoUpdateLinks);
+  };
+
+  const openCtxMenu = (e: React.MouseEvent, node: TreeNode) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const x = Math.min(e.clientX, window.innerWidth - 204);
+    const y = Math.min(e.clientY, window.innerHeight - 250);
+    setCtxMenu({ x: Math.max(8, x), y: Math.max(8, y), node });
+  };
 
   const renderNode = (node: TreeNode, depth = 0) => {
     const padLeft = 10 + depth * 14;
     if (node.kind === 'folder') {
-      const isOpen = Boolean(expanded[node.rel_path]);
+      const isOpen = filterText.trim().length > 0 || Boolean(expanded[node.rel_path]);
+      const isDropTarget = dropFolder === node.rel_path;
       return (
         <div key={node.rel_path}>
           <div
+            data-tree-folder={node.rel_path}
             onClick={() => toggleFolder(node.rel_path)}
+            onContextMenu={(e) => openCtxMenu(e, node)}
+            onDragOver={(e) => {
+              if (!dragPath) return;
+              if (!computeMovedRelPath(dragPath, node.rel_path)) return;
+              e.preventDefault();
+              e.dataTransfer.dropEffect = 'move';
+              if (dropFolder !== node.rel_path) setDropFolder(node.rel_path);
+            }}
+            onDragLeave={(e) => {
+              if (e.currentTarget === e.target && dropFolder === node.rel_path) {
+                setDropFolder(null);
+              }
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              handleDropToFolder(node.rel_path, e.dataTransfer.getData('text/yundian-path'));
+            }}
             style={{ paddingLeft: padLeft }}
-            className="group flex items-center justify-between gap-1 pr-2 py-1 rounded-md text-[12.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer select-none"
+            className={`group flex items-center justify-between gap-1 pr-2 py-1 rounded-md text-[12.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer select-none${
+              isDropTarget ? ' yd-tree-drop-target' : ''
+            }`}
           >
             <div className="flex items-center gap-1.5 min-w-0">
               {isOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
@@ -88,12 +214,25 @@ export function Sidebar({
     }
 
     const isActive =
-      node.kind === 'note' && activeTabId === `note:${node.rel_path}`;
+      (node.kind === 'note' && activeTabId === `note:${node.rel_path}`) ||
+      (node.kind === 'database' && activeTabId === `db:${node.rel_path}`);
     const label = node.name.replace(/\.(md|markdown|ydbase\.yaml)$/i, '');
 
     return (
       <div
         key={node.rel_path}
+        draggable
+        data-tree-file={node.rel_path}
+        onDragStart={(e) => {
+          setDragPath(node.rel_path);
+          e.dataTransfer.setData('text/yundian-path', node.rel_path);
+          e.dataTransfer.effectAllowed = 'move';
+        }}
+        onDragEnd={() => {
+          setDragPath(null);
+          setDropFolder(null);
+        }}
+        onContextMenu={(e) => openCtxMenu(e, node)}
         onClick={() => {
           if (node.kind === 'database') {
             openDatabase(node.rel_path);
@@ -106,7 +245,7 @@ export function Sidebar({
           isActive
             ? 'bg-[var(--bg-active)] text-[var(--accent)] font-medium'
             : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
-        }`}
+        }${dragPath === node.rel_path ? ' opacity-50' : ''}`}
       >
         <div className="flex items-center gap-1.5 min-w-0">
           <SidebarFileIcon
@@ -143,6 +282,16 @@ export function Sidebar({
       </div>
     );
   };
+
+  const ctxNode = ctxMenu?.node ?? null;
+  const ctxStem = ctxNode
+    ? ctxNode.name.replace(/\.(md|markdown)$/i, '')
+    : '';
+  const ctxTabId = ctxNode
+    ? ctxNode.kind === 'database'
+      ? `db:${ctxNode.rel_path}`
+      : `note:${ctxNode.rel_path}`
+    : null;
 
   return (
     <aside className="flex flex-col w-[264px] shrink-0 h-full border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] overflow-hidden">
@@ -208,9 +357,64 @@ export function Sidebar({
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto px-2 py-2 space-y-4">
-        {/* Files */}
-        <section>
+      {/* Quick Filter & Tree Controls */}
+      <div className="flex items-center gap-1 px-2 pt-2 pb-1">
+        <div className="relative flex-1 min-w-0 flex items-center">
+          <Search size={11.5} className="absolute left-2 text-[var(--text-muted)] pointer-events-none" />
+          <input
+            data-testid="sidebar-filter-input"
+            value={filterText}
+            onChange={(e) => setFilterText(e.target.value)}
+            placeholder={t(lang, 'filterFilesPlaceholder')}
+            className="w-full h-6.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] pl-6 pr-5 text-[11.5px] text-[var(--text-primary)] outline-none focus:border-[var(--accent-border)]"
+          />
+          {filterText && (
+            <button
+              type="button"
+              onClick={() => setFilterText('')}
+              className="absolute right-1 p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+              aria-label="Clear filter"
+            >
+              <X size={11} />
+            </button>
+          )}
+        </div>
+        <button
+          type="button"
+          data-testid="sidebar-sort-btn"
+          onClick={() => setSortAsc((v) => !v)}
+          className="h-6.5 w-6.5 flex items-center justify-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer shrink-0"
+          title={sortAsc ? t(lang, 'sortByNameAsc') : t(lang, 'sortByNameDesc')}
+        >
+          {sortAsc ? <ArrowDownAZ size={12.5} /> : <ArrowUpZA size={12.5} />}
+        </button>
+        <button
+          type="button"
+          data-testid="sidebar-collapse-all-btn"
+          onClick={() => setAllExpandedFolders({})}
+          className="h-6.5 w-6.5 flex items-center justify-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer shrink-0"
+          title={t(lang, 'collapseAllFolders')}
+        >
+          <Minimize2 size={12} />
+        </button>
+      </div>
+
+      <div className="flex-1 overflow-y-auto px-2 py-1.5 space-y-4">
+        {/* Files (Root Drop Zone) */}
+        <section
+          data-tree-folder=""
+          onDragOver={(e) => {
+            if (!dragPath) return;
+            if (!computeMovedRelPath(dragPath, '')) return;
+            e.preventDefault();
+            if (dropFolder !== '') setDropFolder('');
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            handleDropToFolder('', e.dataTransfer.getData('text/yundian-path'));
+          }}
+          className={dropFolder === '' && dragPath ? 'rounded-md yd-tree-drop-target' : ''}
+        >
           <button
             type="button"
             onClick={() => setSectionOpen((s) => ({ ...s, files: !s.files }))}
@@ -221,12 +425,16 @@ export function Sidebar({
           </button>
           {sectionOpen.files && (
             <div className="mt-0.5 space-y-0.5">
-              {tree.length === 0 ? (
+              {visibleTree.length === 0 ? (
                 <div className="px-2 py-3 text-[11.5px] text-[var(--text-muted)]">
-                  {t(lang, 'emptyVaultHint')}
+                  {filterText.trim()
+                    ? lang === 'zh-CN'
+                      ? '未找到匹配文件'
+                      : 'No matching files'
+                    : t(lang, 'emptyVaultHint')}
                 </div>
               ) : (
-                tree.map((n) => renderNode(n))
+                visibleTree.map((n) => renderNode(n))
               )}
             </div>
           )}
@@ -299,6 +507,114 @@ export function Sidebar({
           </section>
         )}
       </div>
+
+      {/* Bottom Quick Utilities: Daily Note & Trash */}
+      <div className="shrink-0 flex items-center gap-1 px-2 py-1.5 border-t border-[var(--border-subtle)] bg-[var(--bg-sidebar)]">
+        <button
+          type="button"
+          data-testid="sidebar-daily-btn"
+          onClick={() => void openDailyNote()}
+          title={`${t(lang, 'dailyNote')} (Ctrl+Shift+D)`}
+          className="flex-1 flex items-center justify-center gap-1.5 h-7 rounded-md text-[11.5px] text-[var(--text-secondary)] hover:text-[var(--accent)] hover:bg-[var(--bg-hover)] cursor-pointer"
+        >
+          <CalendarDays size={13} />
+          <span>{t(lang, 'dailyNote')}</span>
+        </button>
+        <button
+          type="button"
+          data-testid="sidebar-trash-btn"
+          onClick={() => setTrashModalOpen(true)}
+          title={t(lang, 'trashTitle')}
+          className="flex items-center justify-center gap-1 h-7 px-2.5 rounded-md text-[11.5px] text-[var(--text-secondary)] hover:text-[var(--danger)] hover:bg-[var(--danger-soft)] cursor-pointer"
+        >
+          <Trash2 size={12.5} />
+          <span>{t(lang, 'trashTitle')}</span>
+        </button>
+      </div>
+
+      {/* Right-click context menu */}
+      {ctxMenu && ctxNode && (
+        <div
+          role="menu"
+          data-testid="sidebar-context-menu"
+          style={{ left: ctxMenu.x, top: ctxMenu.y }}
+          onMouseDown={(e) => e.stopPropagation()}
+          className="yd-ctx-menu"
+        >
+          {ctxNode.kind === 'folder' ? (
+            <>
+              <CtxItem icon={<FilePlus2 size={13} />} label={t(lang, 'newNote')} onClick={() => { setCtxMenu(null); onNewNote(ctxNode.rel_path); }} />
+              <CtxItem icon={<FolderPlus size={13} />} label={t(lang, 'newFolder')} onClick={() => { setCtxMenu(null); onNewFolder(ctxNode.rel_path); }} />
+              <CtxItem icon={<Database size={13} />} label={t(lang, 'newDatabase')} onClick={() => { setCtxMenu(null); onNewDb(ctxNode.rel_path); }} />
+              <div className="yd-ctx-divider" />
+              <CtxItem icon={<Copy size={13} />} label={t(lang, 'copyRelPath')} onClick={() => { setCtxMenu(null); copyText(ctxNode.rel_path); }} />
+              <CtxItem icon={<FolderOpen size={13} />} label={t(lang, 'revealInExplorer')} onClick={() => { setCtxMenu(null); void api.revealInExplorer(ctxNode.rel_path); }} />
+            </>
+          ) : (
+            <>
+              {ctxTabId && ctxTabId !== activeTabId && (
+                <CtxItem
+                  icon={<Columns2 size={13} />}
+                  label={t(lang, 'openInSplit')}
+                  onClick={() => {
+                    setCtxMenu(null);
+                    const exists = useAppStore.getState().tabs.some((tab) => tab.id === ctxTabId);
+                    if (!exists) {
+                      const title =
+                        ctxNode.kind === 'database'
+                          ? useAppStore.getState().databases.find((d) => d.rel_path === ctxNode.rel_path)?.name ??
+                            ctxNode.name.replace(/\.ydbase\.yaml$/i, '')
+                          : ctxStem;
+                      useAppStore.setState((s) => ({
+                        tabs: [
+                          ...s.tabs,
+                          {
+                            id: ctxTabId,
+                            kind: ctxNode.kind === 'database' ? 'database' : 'note',
+                            rel_path: ctxNode.rel_path,
+                            title,
+                          },
+                        ],
+                      }));
+                    }
+                    openInSplitPane(ctxTabId);
+                  }}
+                />
+              )}
+              <CtxItem icon={<Pencil size={13} />} label={t(lang, 'rename')} onClick={() => { setCtxMenu(null); onRename(ctxNode); }} />
+              <CtxItem icon={<Link2 size={13} />} label={t(lang, 'copyWikilink')} onClick={() => { setCtxMenu(null); copyText(`[[${ctxStem}]]`); }} />
+              <CtxItem icon={<Copy size={13} />} label={t(lang, 'copyRelPath')} onClick={() => { setCtxMenu(null); copyText(ctxNode.rel_path); }} />
+              <CtxItem icon={<FolderOpen size={13} />} label={t(lang, 'revealInExplorer')} onClick={() => { setCtxMenu(null); void api.revealInExplorer(ctxNode.rel_path); }} />
+              <div className="yd-ctx-divider" />
+              <CtxItem danger icon={<Trash2 size={13} />} label={t(lang, 'delete')} onClick={() => { setCtxMenu(null); onDelete(ctxNode); }} />
+            </>
+          )}
+        </div>
+      )}
     </aside>
+  );
+}
+
+function CtxItem({
+  icon,
+  label,
+  onClick,
+  danger = false,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  onClick: () => void;
+  danger?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      onClick={onClick}
+      className={`yd-ctx-item${danger ? ' is-danger' : ''}`}
+    >
+      <span className="shrink-0 opacity-80">{icon}</span>
+      <span className="truncate">{label}</span>
+    </button>
   );
 }

@@ -3,6 +3,8 @@ import type { Completion, CompletionContext, CompletionResult } from '@codemirro
 export interface SlashActions {
   getDatabases: () => Array<{ rel_path: string; name: string }>;
   onCreateDatabase?: () => void;
+  getTemplates?: () => Array<{ name: string; rel_path: string }>;
+  onInsertTemplate?: (tplRelPath: string, from: number, to: number) => void;
 }
 
 export function createSlashCompletion(actions: SlashActions) {
@@ -119,6 +121,18 @@ export function createSlashCompletion(actions: SlashActions) {
         detail: db.rel_path,
         apply: `![[${db.rel_path}]]`,
         boost: 76,
+      });
+    }
+
+    const templates = actions.getTemplates?.() ?? [];
+    for (const tpl of templates) {
+      baseOptions.push({
+        label: `/template 模板：${tpl.name}`,
+        detail: tpl.rel_path,
+        apply: (_view, _completion, start, end) => {
+          actions.onInsertTemplate?.(tpl.rel_path, start, end);
+        },
+        boost: 74,
       });
     }
 

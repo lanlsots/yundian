@@ -2,11 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { autocompletion } from '@codemirror/autocomplete';
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { markdown } from '@codemirror/lang-markdown';
-import { EditorState } from '@codemirror/state';
+import { Compartment, EditorState } from '@codemirror/state';
+import { highlightSelectionMatches, openSearchPanel, search, searchKeymap } from '@codemirror/search';
 import { EditorView, keymap } from '@codemirror/view';
 import { AlertTriangle, RotateCcw, Upload } from 'lucide-react';
 import { t } from '../../i18n';
 import { api } from '../../lib/ipc';
+import { listTemplateFiles, renderTemplateVariables } from '../../store/templates';
 import { useAppStore } from '../../store/useAppStore';
 import { renderEmbeddedDatabase } from '../Database/EmbeddedDatabase';
 import { blockDragExtension } from './blockDrag';
@@ -30,11 +32,31 @@ interface YundianEditorProps {
   onRequestNewDb: () => void;
 }
 
+const ZH_SEARCH_PHRASES: Record<string, string> = {
+  Find: '查找',
+  Replace: '替换',
+  next: '下一个',
+  previous: '上一个',
+  all: '全选',
+  'match case': '区分大小写',
+  regexp: '正则',
+  'by word': '全词匹配',
+  replace: '替换',
+  'replace all': '全部替换',
+  close: '关闭',
+  'Go to line': '跳转行号',
+  go: '跳转',
+};
+
 export function YundianEditor({ onRequestNewDb }: YundianEditorProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const splitRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
   const currentRelRef = useRef<string | null>(null);
+  const modeCompRef = useRef<Compartment>(new Compartment());
+  const editableCompRef = useRef<Compartment>(new Compartment());
+  const phrasesCompRef = useRef<Compartment>(new Compartment());
+  const slashSourceRef = useRef<ReturnType<typeof createSlashCompletion> | null>(null);
   const activeFormatsRef = useRef<ActiveFormats>(EMPTY_ACTIVE_FORMATS);
   const [activeFormats, setActiveFormats] = useState<ActiveFormats>(EMPTY_ACTIVE_FORMATS);
   const [outlineHeadings, setOutlineHeadings] = useState<OutlineHeading[]>([]);
@@ -45,6 +67,7 @@ export function YundianEditor({ onRequestNewDb }: YundianEditorProps) {
   const lang = useAppStore((s) => s.settings.language);
   const resolvedTheme = useAppStore((s) => s.resolvedTheme);
   const editorWidth = useAppStore((s) => s.settings.editor_width);
+  const editorMode = useAppStore((s) => s.editorMode);
   const scrollTarget = useAppStore((s) => s.scrollTargetLine);
   const setNoteDraft = useAppStore((s) => s.setNoteDraft);
   const saveActiveNote = useAppStore((s) => s.saveActiveNote);
@@ -77,17 +100,68 @@ export function YundianEditor({ onRequestNewDb }: YundianEditorProps) {
     const slashSource = createSlashCompletion({
       getDatabases: () => useAppStore.getState().databases,
       onCreateDatabase: onRequestNewDb,
+      getTemplates: () => {
+        const s = useAppStore.getState();
+        return listTemplateFiles(s.tree, s.templatesFolder);
+      },
+      onInsertTemplate: (tplRelPath, from, to) => {
+        void (async () => {
+          try {
+            const doc = await api.noteRead(tplRelPath);
+            const curTitle = useAppStore.getState().activeNote?.title ?? '';
+            const rendered = renderTemplateVariables(doc.content, { title: curTitle });
+            viewRef.current?.dispatch({
+              changes: { from, to, insert: rendered },
+            });
+          } catch (err) {
+            pushToast('error', String(err));
+          }
+        })();
+      },
     });
+    slashSourceRef.current = slashSource;
 
     const handleOpenLink = (raw: string) => {
       void openTarget(raw);
     };
 
+    const buildModeExtensions = (mode: 'live' | 'source' | 'reading') => {
+      if (mode === 'source') return [];
+      const base = [
+        columnsWidgetExtension({
+          onOpenLink: handleOpenLink,
+          slashSource,
+          wikilinkSource: wikilinkCompletion,
+        }),
+        embedWidgetExtension(renderEmbeddedDatabase, (dbRel) => openDatabase(dbRel)),
+        richBlocksExtension(handleOpenLink, true, () => useAppStore.getState().resolvedTheme),
+        livePreviewPlugin(handleOpenLink, true),
+      ];
+      return mode === 'live' ? [...base, blockDragExtension()] : base;
+    };
+
+    const buildEditableExtensions = (mode: 'live' | 'source' | 'reading') =>
+      mode === 'reading'
+        ? [EditorView.editable.of(false), EditorState.readOnly.of(true)]
+        : [EditorView.editable.of(true), EditorState.readOnly.of(false)];
+
+    const curMode = useAppStore.getState().editorMode;
+    const curLang = useAppStore.getState().settings.language;
+
     const state = EditorState.create({
       doc: activeNote.content,
       extensions: [
         history(),
+        search({ top: true }),
+        highlightSelectionMatches(),
+        phrasesCompRef.current.of(
+          EditorState.phrases.of(curLang === 'zh-CN' ? ZH_SEARCH_PHRASES : {}),
+        ),
         keymap.of([
+          {
+            key: 'Mod-h',
+            run: openSearchPanel,
+          },
           {
             key: 'Mod-s',
             run: () => {
@@ -98,6 +172,7 @@ export function YundianEditor({ onRequestNewDb }: YundianEditorProps) {
           {
             key: 'Mod-b',
             run: (view) => {
+              if (useAppStore.getState().editorMode === 'reading') return false;
               runInlineWrap(view, 'bold', useAppStore.getState().settings.language);
               return true;
             },
@@ -105,6 +180,7 @@ export function YundianEditor({ onRequestNewDb }: YundianEditorProps) {
           {
             key: 'Mod-i',
             run: (view) => {
+              if (useAppStore.getState().editorMode === 'reading') return false;
               runInlineWrap(view, 'italic', useAppStore.getState().settings.language);
               return true;
             },
@@ -112,6 +188,7 @@ export function YundianEditor({ onRequestNewDb }: YundianEditorProps) {
           {
             key: 'Mod-e',
             run: (view) => {
+              if (useAppStore.getState().editorMode === 'reading') return false;
               runInlineWrap(view, 'code', useAppStore.getState().settings.language);
               return true;
             },
@@ -119,6 +196,7 @@ export function YundianEditor({ onRequestNewDb }: YundianEditorProps) {
           {
             key: 'Mod-Shift-x',
             run: (view) => {
+              if (useAppStore.getState().editorMode === 'reading') return false;
               runInlineWrap(view, 'strike', useAppStore.getState().settings.language);
               return true;
             },
@@ -126,10 +204,12 @@ export function YundianEditor({ onRequestNewDb }: YundianEditorProps) {
           {
             key: 'Mod-Shift-h',
             run: (view) => {
+              if (useAppStore.getState().editorMode === 'reading') return false;
               runInlineWrap(view, 'highlight', useAppStore.getState().settings.language);
               return true;
             },
           },
+          ...searchKeymap,
           ...defaultKeymap,
           ...historyKeymap,
         ]),
@@ -140,15 +220,8 @@ export function YundianEditor({ onRequestNewDb }: YundianEditorProps) {
           class: editorWidth === 'wide' ? 'yd-wide' : '',
           spellcheck: 'false',
         }),
-        columnsWidgetExtension({
-          onOpenLink: handleOpenLink,
-          slashSource,
-          wikilinkSource: wikilinkCompletion,
-        }),
-        embedWidgetExtension(renderEmbeddedDatabase, (dbRel) => openDatabase(dbRel)),
-        richBlocksExtension(handleOpenLink, true, () => useAppStore.getState().resolvedTheme),
-        livePreviewPlugin(handleOpenLink, true),
-        blockDragExtension(),
+        modeCompRef.current.of(buildModeExtensions(curMode)),
+        editableCompRef.current.of(buildEditableExtensions(curMode)),
         autocompletion({
           override: [slashSource, wikilinkCompletion, tagCompletion],
           activateOnTyping: true,
@@ -241,6 +314,56 @@ export function YundianEditor({ onRequestNewDb }: YundianEditorProps) {
     view.dispatch({ effects: refreshRichThemeEffect.of(resolvedTheme) });
   }, [resolvedTheme]);
 
+  // Switch Live Preview / Source / Reading modes dynamically without remounting EditorView.
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    const handleOpenLink = (raw: string) => {
+      void openTarget(raw);
+    };
+    const slashSource =
+      slashSourceRef.current ??
+      createSlashCompletion({
+        getDatabases: () => useAppStore.getState().databases,
+        onCreateDatabase: onRequestNewDb,
+      });
+    const modeExts =
+      editorMode === 'source'
+        ? []
+        : [
+            columnsWidgetExtension({
+              onOpenLink: handleOpenLink,
+              slashSource,
+              wikilinkSource: wikilinkCompletion,
+            }),
+            embedWidgetExtension(renderEmbeddedDatabase, (dbRel) => openDatabase(dbRel)),
+            richBlocksExtension(handleOpenLink, true, () => useAppStore.getState().resolvedTheme),
+            livePreviewPlugin(handleOpenLink, true),
+            ...(editorMode === 'live' ? [blockDragExtension()] : []),
+          ];
+    const editableExts =
+      editorMode === 'reading'
+        ? [EditorView.editable.of(false), EditorState.readOnly.of(true)]
+        : [EditorView.editable.of(true), EditorState.readOnly.of(false)];
+    view.dispatch({
+      effects: [
+        modeCompRef.current.reconfigure(modeExts),
+        editableCompRef.current.reconfigure(editableExts),
+      ],
+    });
+  }, [editorMode, onRequestNewDb, openDatabase, openTarget]);
+
+  // Update CodeMirror search panel localization when toggling language.
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({
+      effects: phrasesCompRef.current.reconfigure(
+        EditorState.phrases.of(lang === 'zh-CN' ? ZH_SEARCH_PHRASES : {}),
+      ),
+    });
+  }, [lang]);
+
   // Scroll to heading when clicking outline or wikilink#heading.
   useEffect(() => {
     const view = viewRef.current;
@@ -326,7 +449,17 @@ export function YundianEditor({ onRequestNewDb }: YundianEditorProps) {
               </div>
             </div>
           )}
-          <div ref={hostRef} className="yd-editor-wrap flex-1 min-h-0 overflow-hidden" />
+          <div
+            ref={hostRef}
+            data-editor-mode={editorMode}
+            className={`yd-editor-wrap flex-1 min-h-0 overflow-hidden${
+              editorMode === 'source'
+                ? ' yd-editor-source'
+                : editorMode === 'reading'
+                  ? ' yd-editor-reading'
+                  : ''
+            }`}
+          />
         </div>
         <EditorOutline
           headings={outlineHeadings}

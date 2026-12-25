@@ -12,8 +12,9 @@ use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
 use crate::service::{
-    ApiError, ApiResult, AppService, AppSettings, CellUpdateResult, DatabaseSummary, NoteDocument,
-    NoteSaveResult, RenameResult, TreeNode, VaultInfo, is_safe_external_url,
+    ApiError, ApiResult, AppService, AppSettings, CellUpdateResult, DatabaseSummary,
+    FileAssocStatusDto, NoteDocument, NoteSaveResult, RenameResult, StandaloneNoteDocument,
+    TrashEntryDto, TreeNode, VaultInfo, is_safe_external_url,
 };
 
 pub struct AppState {
@@ -356,6 +357,89 @@ pub async fn dialog_pick_folder(app: AppHandle) -> ApiResult<Option<String>> {
         .recv()
         .map_err(|e| ApiError::simple("dialog", e.to_string()))?;
     Ok(res)
+}
+
+#[tauri::command]
+pub fn trash_list(state: State<'_, AppState>) -> ApiResult<Vec<TrashEntryDto>> {
+    state.service.list_trash()
+}
+
+#[tauri::command]
+pub fn trash_restore(trash_name: String, state: State<'_, AppState>) -> ApiResult<String> {
+    state.service.restore_trash(&trash_name)
+}
+
+#[tauri::command]
+pub fn trash_purge(trash_name: Option<String>, state: State<'_, AppState>) -> ApiResult<usize> {
+    state.service.purge_trash(trash_name.as_deref())
+}
+
+#[tauri::command]
+pub fn take_pending_external_files(state: State<'_, AppState>) -> Vec<String> {
+    state.service.take_pending_external_files()
+}
+
+#[tauri::command]
+pub fn standalone_read(
+    abs_path: String,
+    state: State<'_, AppState>,
+) -> ApiResult<StandaloneNoteDocument> {
+    state.service.standalone_read(&abs_path)
+}
+
+#[tauri::command]
+pub fn standalone_save(
+    abs_path: String,
+    content: String,
+    expected_sha: Option<String>,
+    state: State<'_, AppState>,
+) -> ApiResult<NoteSaveResult> {
+    state
+        .service
+        .standalone_save(&abs_path, &content, expected_sha.as_deref())
+}
+
+#[tauri::command]
+pub async fn dialog_pick_markdown_file(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> ApiResult<Option<String>> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.dialog()
+        .file()
+        .add_filter("Markdown", &["md", "markdown"])
+        .pick_file(move |file| {
+            let _ = tx.send(file.map(|p| p.to_string()));
+        });
+    let picked = rx
+        .recv()
+        .map_err(|e| ApiError::simple("dialog", e.to_string()))?;
+    if let Some(ref p) = picked {
+        let canon = state.service.approve_standalone_file(p)?;
+        let s = canon.to_string_lossy().to_string();
+        return Ok(Some(s.strip_prefix(r"\\?\").unwrap_or(&s).to_string()));
+    }
+    Ok(None)
+}
+
+#[tauri::command]
+pub fn file_assoc_status(state: State<'_, AppState>) -> FileAssocStatusDto {
+    state.service.file_assoc_status()
+}
+
+#[tauri::command]
+pub fn file_assoc_register(
+    open_settings: Option<bool>,
+    state: State<'_, AppState>,
+    app: AppHandle,
+) -> ApiResult<FileAssocStatusDto> {
+    let status = state.service.file_assoc_register()?;
+    if open_settings.unwrap_or(true) {
+        let _ = app
+            .opener()
+            .open_url("ms-settings:defaultapps", None::<&str>);
+    }
+    Ok(status)
 }
 
 #[tauri::command]

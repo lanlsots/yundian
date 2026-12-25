@@ -5,8 +5,8 @@ import {
   useReactTable,
   type ColumnDef,
 } from '@tanstack/react-table';
-import { FileText } from 'lucide-react';
-import type { DatabaseRow, DatabaseSpec, PropertyValue, ViewSpec } from '../../lib/types';
+import { ArrowDown, ArrowUp, FileText, Plus, Trash2 } from 'lucide-react';
+import type { DatabaseRow, DatabaseSpec, PropertyValue, SortSpec, ViewSpec } from '../../lib/types';
 import { CellEditor } from './CellEditor';
 
 interface TableViewProps {
@@ -17,6 +17,9 @@ interface TableViewProps {
   onUpdateCell: (row: DatabaseRow, field: string, value: PropertyValue) => void;
   onOpenNote: (relPath: string) => void;
   onResizeColumn?: (field: string, width: number) => void;
+  onToggleSort?: (field: string) => void;
+  onDeleteRow?: (row: DatabaseRow) => void;
+  onOpenSchema?: () => void;
 }
 
 export function TableView({
@@ -27,6 +30,9 @@ export function TableView({
   onUpdateCell,
   onOpenNote,
   onResizeColumn,
+  onToggleSort,
+  onDeleteRow,
+  onOpenSchema,
 }: TableViewProps) {
   const orderedCols = useMemo(() => {
     const base =
@@ -44,14 +50,29 @@ export function TableView({
           header: '标题',
           size: view.column_widths.title ?? (compact ? 190 : 210),
           cell: ({ row }) => (
-            <button
-              type="button"
-              onClick={() => onOpenNote(row.original.rel_path)}
-              className="flex items-center gap-1.5 text-left font-medium text-[var(--text-primary)] hover:text-[var(--accent)] truncate w-full cursor-pointer"
-            >
-              <FileText size={13} className="shrink-0 text-[var(--text-muted)]" />
-              <span className="truncate">{row.original.title}</span>
-            </button>
+            <div className="group/row flex items-center justify-between gap-1 w-full">
+              <button
+                type="button"
+                onClick={() => onOpenNote(row.original.rel_path)}
+                className="flex items-center gap-1.5 text-left font-medium text-[var(--text-primary)] hover:text-[var(--accent)] truncate min-w-0 flex-1 cursor-pointer"
+              >
+                <FileText size={13} className="shrink-0 text-[var(--text-muted)]" />
+                <span className="truncate">{row.original.title}</span>
+              </button>
+              {!compact && onDeleteRow && (
+                <button
+                  type="button"
+                  title="移入回收站"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onDeleteRow(row.original);
+                  }}
+                  className="opacity-0 group-hover/row:opacity-100 p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--danger)] hover:bg-[var(--danger-soft)] cursor-pointer shrink-0"
+                >
+                  <Trash2 size={11} />
+                </button>
+              )}
+            </div>
           ),
         };
       }
@@ -120,23 +141,54 @@ export function TableView({
         <thead>
           {table.getHeaderGroups().map((hg) => (
             <tr key={hg.id} className="border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)]">
-              {hg.headers.map((header) => (
-                <th
-                  key={header.id}
-                  style={{ width: header.getSize() }}
-                  className={`relative px-3 py-2 text-[11.5px] font-medium text-[var(--text-muted)] select-none border-r border-[var(--border-subtle)] last:border-r-0 last:pr-4 ${
-                    spec.properties[header.id]?.type === 'checkbox' ? 'text-center' : ''
-                  }`}
-                >
-                  {flexRender(header.column.columnDef.header, header.getContext())}
-                  {onResizeColumn && !compact && (
-                    <span
-                      onMouseDown={(e) => startResize(header.id, header.getSize(), e)}
-                      className="absolute right-0 top-0 bottom-0 w-1.5 cursor-col-resize hover:bg-[var(--accent)] opacity-0 hover:opacity-60"
-                    />
-                  )}
+              {hg.headers.map((header) => {
+                const sort: SortSpec | undefined = view.sorts.find((s) => s.field === header.id);
+                return (
+                  <th
+                    key={header.id}
+                    style={{ width: header.getSize() }}
+                    className={`relative px-3 py-2 text-[11.5px] font-medium text-[var(--text-muted)] select-none border-r border-[var(--border-subtle)] last:border-r-0 last:pr-4 ${
+                      spec.properties[header.id]?.type === 'checkbox' ? 'text-center' : ''
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      data-testid={`table-sort-${header.id}`}
+                      onClick={() => {
+                        if (!compact && onToggleSort) onToggleSort(header.id);
+                      }}
+                      className={`inline-flex items-center gap-1 max-w-full truncate ${
+                        !compact && onToggleSort ? 'hover:text-[var(--text-primary)] cursor-pointer' : 'cursor-default'
+                      }`}
+                    >
+                      <span className="truncate">
+                        {flexRender(header.column.columnDef.header, header.getContext())}
+                      </span>
+                      {sort?.dir === 'asc' && <ArrowUp size={11} className="text-[var(--accent)] shrink-0" />}
+                      {sort?.dir === 'desc' && <ArrowDown size={11} className="text-[var(--accent)] shrink-0" />}
+                    </button>
+                    {onResizeColumn && !compact && (
+                      <span
+                        onMouseDown={(e) => startResize(header.id, header.getSize(), e)}
+                        className="absolute right-0 top-0 bottom-0 w-1.5 cursor-col-resize hover:bg-[var(--accent)] opacity-0 hover:opacity-60"
+                      />
+                    )}
+                  </th>
+                );
+              })}
+              {!compact && onOpenSchema && (
+                <th className="w-9 px-1 py-2 text-center border-l border-[var(--border-subtle)]">
+                  <button
+                    type="button"
+                    data-testid="table-add-prop-btn"
+                    title="管理属性"
+                    onClick={onOpenSchema}
+                    className="p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--accent)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                  >
+                    <Plus size={13} />
+                  </button>
                 </th>
-              ))}
+              )}
             </tr>
           ))}
         </thead>
@@ -144,7 +196,7 @@ export function TableView({
           {table.getRowModel().rows.length === 0 ? (
             <tr>
               <td
-                colSpan={columns.length}
+                colSpan={columns.length + (!compact && onOpenSchema ? 1 : 0)}
                 className="px-4 py-6 text-center text-xs text-[var(--text-muted)]"
               >
                 暂无匹配的记录
@@ -164,6 +216,7 @@ export function TableView({
                     {flexRender(cell.column.columnDef.cell, cell.getContext())}
                   </td>
                 ))}
+                {!compact && onOpenSchema && <td className="w-9 border-l border-[var(--border-subtle)]" />}
               </tr>
             ))
           )}

@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -21,7 +21,9 @@ use core_query::{
     execute_database_view, parse_database_spec, validate_cell_value, validate_database_spec,
 };
 use core_search::{SearchEngine, SqliteFts5Search};
-use core_vault::{CallbackWatcher, VaultEvent, VaultManager, VaultWatcher, patch_rename_wikilink};
+use core_vault::{
+    CallbackWatcher, VaultEvent, VaultManager, VaultWatcher, blake3_hex, patch_rename_wikilink,
+};
 use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -32,6 +34,37 @@ pub struct ConflictInfo {
     pub rel_path: String,
     pub expected_sha: String,
     pub disk_sha: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TrashEntryDto {
+    pub trash_name: String,
+    pub original_rel_path: String,
+    pub size_bytes: u64,
+    pub deleted_at_ms: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StandaloneNoteDocument {
+    pub abs_path: String,
+    pub parent_dir: String,
+    pub vault_rel_path: Option<String>,
+    pub title: String,
+    pub content: String,
+    pub content_sha: String,
+    pub line_ending: LineEnding,
+    pub properties: BTreeMap<String, PropertyValue>,
+    pub headings: Vec<HeadingRef>,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FileAssocStatusDto {
+    pub supported: bool,
+    pub registered: bool,
+    pub is_default_md: bool,
+    pub current_prog_id: Option<String>,
+    pub exe_path: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -212,6 +245,13 @@ pub struct NoteSaveResult {
     pub diagnostics: Vec<Diagnostic>,
 }
 
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct DroppedPathsResult {
+    pub opened_files: Vec<String>,
+    pub vault_dir: Option<String>,
+    pub ignored_count: usize,
+}
+
 struct OpenVault {
     manager: VaultManager,
     store: IndexStore,
@@ -222,6 +262,8 @@ pub struct AppService {
     settings_path: PathBuf,
     settings: Mutex<AppSettings>,
     vault: Arc<Mutex<Option<OpenVault>>>,
+    pending_external_files: Mutex<Vec<String>>,
+    allowed_standalone_files: Mutex<HashSet<PathBuf>>,
 }
 
 impl Default for AppService {
@@ -238,6 +280,8 @@ impl AppService {
             settings_path,
             settings: Mutex::new(settings),
             vault: Arc::new(Mutex::new(None)),
+            pending_external_files: Mutex::new(Vec::new()),
+            allowed_standalone_files: Mutex::new(HashSet::new()),
         }
     }
 
@@ -247,6 +291,8 @@ impl AppService {
             settings_path,
             settings: Mutex::new(settings),
             vault: Arc::new(Mutex::new(None)),
+            pending_external_files: Mutex::new(Vec::new()),
+            allowed_standalone_files: Mutex::new(HashSet::new()),
         }
     }
 
@@ -745,12 +791,333 @@ impl AppService {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0);
-        let dst = trash_dir.join(format!("{ts}_{}", rel.file_name()));
+        let dst_name = format!("{ts}_{}", rel.file_name());
+        let mut dst = trash_dir.join(&dst_name);
+        let mut final_name = dst_name.clone();
+        if dst.exists() {
+            let unique = Uuid::new_v4().simple().to_string();
+            final_name = format!("{ts}_{}_{}", &unique[..6], rel.file_name());
+            dst = trash_dir.join(&final_name);
+        }
         fs::rename(&src, &dst).map_err(|e| ApiError::simple("io", e.to_string()))?;
+        let mut manifest = load_trash_manifest(&trash_dir);
+        manifest.insert(final_name, rel.as_str().to_string());
+        let _ = save_trash_manifest(&trash_dir, &manifest);
         v.store
             .remove_single_file(&rel)
             .map_err(ApiError::from_core)?;
         Ok(dst.to_string_lossy().to_string())
+    }
+
+    pub fn list_trash(&self) -> ApiResult<Vec<TrashEntryDto>> {
+        let guard = self.vault.lock().unwrap_or_else(|e| e.into_inner());
+        let v = guard.as_ref().ok_or_else(no_vault_err)?;
+        let trash_dir = v.manager.root().join(".yundian-trash");
+        if !trash_dir.is_dir() {
+            return Ok(Vec::new());
+        }
+        let manifest = load_trash_manifest(&trash_dir);
+        let mut out = Vec::new();
+        for entry in fs::read_dir(&trash_dir).map_err(|e| ApiError::simple("io", e.to_string()))? {
+            let entry = entry.map_err(|e| ApiError::simple("io", e.to_string()))?;
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name == ".manifest.json" {
+                continue;
+            }
+            let meta = entry
+                .metadata()
+                .map_err(|e| ApiError::simple("io", e.to_string()))?;
+            let deleted_at_ms = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as i64)
+                .unwrap_or(0);
+            let original_rel_path = manifest
+                .get(&name)
+                .cloned()
+                .unwrap_or_else(|| strip_trash_timestamp(&name));
+            out.push(TrashEntryDto {
+                trash_name: name,
+                original_rel_path,
+                size_bytes: meta.len(),
+                deleted_at_ms,
+            });
+        }
+        out.sort_by_key(|a| std::cmp::Reverse(a.deleted_at_ms));
+        Ok(out)
+    }
+
+    pub fn restore_trash(&self, trash_name: &str) -> ApiResult<String> {
+        let mut guard = self.vault.lock().unwrap_or_else(|e| e.into_inner());
+        let v = guard.as_mut().ok_or_else(no_vault_err)?;
+        let safe_name = validate_trash_filename(trash_name)?;
+        let trash_dir = v.manager.root().join(".yundian-trash");
+        let src = trash_dir.join(&safe_name);
+        if !src.is_file() {
+            return Err(ApiError::simple(
+                "not_found",
+                format!("回收站文件不存在：{safe_name}"),
+            ));
+        }
+
+        let mut manifest = load_trash_manifest(&trash_dir);
+        let preferred = manifest
+            .get(&safe_name)
+            .cloned()
+            .unwrap_or_else(|| strip_trash_timestamp(&safe_name));
+        let target_rel = pick_non_conflicting_rel_path(&v.manager, &preferred)?;
+        let dst = v.manager.resolve(&target_rel);
+        if let Some(parent) = dst.parent() {
+            fs::create_dir_all(parent).map_err(|e| ApiError::simple("io", e.to_string()))?;
+        }
+        fs::rename(&src, &dst).map_err(|e| ApiError::simple("io", e.to_string()))?;
+        manifest.remove(&safe_name);
+        let _ = save_trash_manifest(&trash_dir, &manifest);
+        v.store
+            .upsert_single_file(&v.manager, &target_rel)
+            .map_err(ApiError::from_core)?;
+        Ok(target_rel.as_str().to_string())
+    }
+
+    pub fn purge_trash(&self, trash_name: Option<&str>) -> ApiResult<usize> {
+        let guard = self.vault.lock().unwrap_or_else(|e| e.into_inner());
+        let v = guard.as_ref().ok_or_else(no_vault_err)?;
+        let trash_dir = v.manager.root().join(".yundian-trash");
+        if !trash_dir.is_dir() {
+            return Ok(0);
+        }
+        let mut manifest = load_trash_manifest(&trash_dir);
+        if let Some(name) = trash_name {
+            let safe_name = validate_trash_filename(name)?;
+            let target = trash_dir.join(&safe_name);
+            if !target.is_file() {
+                return Err(ApiError::simple(
+                    "not_found",
+                    format!("回收站文件不存在：{safe_name}"),
+                ));
+            }
+            fs::remove_file(&target).map_err(|e| ApiError::simple("io", e.to_string()))?;
+            manifest.remove(&safe_name);
+            let _ = save_trash_manifest(&trash_dir, &manifest);
+            return Ok(1);
+        }
+        let mut count = 0usize;
+        for entry in fs::read_dir(&trash_dir).map_err(|e| ApiError::simple("io", e.to_string()))? {
+            let entry = entry.map_err(|e| ApiError::simple("io", e.to_string()))?;
+            let path = entry.path();
+            if path.is_file() && entry.file_name().to_string_lossy() != ".manifest.json" {
+                fs::remove_file(&path).map_err(|e| ApiError::simple("io", e.to_string()))?;
+                count += 1;
+            }
+        }
+        manifest.clear();
+        let _ = save_trash_manifest(&trash_dir, &manifest);
+        Ok(count)
+    }
+
+    /// Approves external `.md`/`.markdown` paths received from OS launch args or single-instance.
+    pub fn ingest_external_args(&self, args: impl IntoIterator<Item = String>) -> Vec<String> {
+        let mut approved = Vec::new();
+        for raw in args.into_iter().skip(1) {
+            if raw.starts_with('-') {
+                continue;
+            }
+            if let Ok(canon) = self.approve_standalone_file(&raw) {
+                let display = strip_verbatim_prefix(&canon);
+                approved.push(display.clone());
+                let mut pending = self
+                    .pending_external_files
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                if !pending.contains(&display) {
+                    pending.push(display);
+                }
+            }
+        }
+        approved
+    }
+
+    pub fn approve_standalone_file(&self, raw_path: &str) -> ApiResult<PathBuf> {
+        let path = PathBuf::from(raw_path.trim());
+        if !path.is_file() {
+            return Err(ApiError::simple(
+                "not_found",
+                format!("文件不存在：{raw_path}"),
+            ));
+        }
+        if !is_markdown_path(&path) {
+            return Err(ApiError::simple(
+                "validation",
+                "仅支持打开 .md / .markdown 文件",
+            ));
+        }
+        let canon = fs::canonicalize(&path).map_err(|e| ApiError::simple("io", e.to_string()))?;
+        self.allowed_standalone_files
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(canon.clone());
+        Ok(canon)
+    }
+
+    pub fn take_pending_external_files(&self) -> Vec<String> {
+        let mut pending = self
+            .pending_external_files
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        std::mem::take(&mut *pending)
+    }
+
+    /// Classifies and authorizes paths received from a genuine OS drag-and-drop event.
+    pub fn ingest_dropped_paths(&self, paths: &[PathBuf]) -> DroppedPathsResult {
+        let mut result = DroppedPathsResult::default();
+        for path in paths {
+            if path.is_dir() {
+                if result.vault_dir.is_none()
+                    && let Ok(canon) = fs::canonicalize(path)
+                {
+                    result.vault_dir = Some(strip_verbatim_prefix(&canon));
+                }
+            } else if path.is_file() && is_markdown_path(path) {
+                let raw = path.to_string_lossy().to_string();
+                if let Ok(canon) = self.approve_standalone_file(&raw) {
+                    let display = strip_verbatim_prefix(&canon);
+                    if !result.opened_files.contains(&display) {
+                        result.opened_files.push(display);
+                    }
+                } else {
+                    result.ignored_count += 1;
+                }
+            } else {
+                result.ignored_count += 1;
+            }
+        }
+        result
+    }
+
+    fn verify_allowed_standalone(&self, raw_path: &str) -> ApiResult<PathBuf> {
+        let path = PathBuf::from(raw_path.trim());
+        if !is_markdown_path(&path) {
+            return Err(ApiError::simple(
+                "validation",
+                "仅支持 .md / .markdown 文件",
+            ));
+        }
+        let canon = fs::canonicalize(&path).map_err(|e| ApiError::simple("io", e.to_string()))?;
+        let allowed = self
+            .allowed_standalone_files
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if !allowed.contains(&canon) {
+            return Err(ApiError::simple(
+                "forbidden",
+                "未授权的外部文件路径，请通过系统打开或文件选择器打开",
+            ));
+        }
+        Ok(canon)
+    }
+
+    pub fn standalone_read(&self, raw_path: &str) -> ApiResult<StandaloneNoteDocument> {
+        let canon = self.verify_allowed_standalone(raw_path)?;
+        let bytes = fs::read(&canon).map_err(|e| ApiError::simple("io", e.to_string()))?;
+        let content_sha = blake3_hex(&bytes);
+        let content = String::from_utf8(bytes)
+            .map_err(|_| ApiError::simple("encoding", "仅支持 UTF-8 编码的 Markdown 文件"))?;
+        let parsed = parse_markdown(&content);
+        let display_path = strip_verbatim_prefix(&canon);
+        let parent_dir = canon
+            .parent()
+            .map(strip_verbatim_prefix)
+            .unwrap_or_default();
+        let file_stem = canon
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| "Untitled".into());
+        let title = parsed.title.clone().unwrap_or(file_stem);
+
+        let vault_rel_path = {
+            let guard = self.vault.lock().unwrap_or_else(|e| e.into_inner());
+            guard.as_ref().and_then(|v| {
+                let root = fs::canonicalize(v.manager.root()).ok()?;
+                let rel = canon.strip_prefix(&root).ok()?;
+                let rel_str = rel.to_string_lossy().replace('\\', "/");
+                if rel_str.is_empty() {
+                    None
+                } else {
+                    Some(rel_str)
+                }
+            })
+        };
+
+        Ok(StandaloneNoteDocument {
+            abs_path: display_path,
+            parent_dir,
+            vault_rel_path,
+            title,
+            content,
+            content_sha,
+            line_ending: parsed.line_ending,
+            properties: parsed.properties,
+            headings: parsed.headings,
+            diagnostics: parsed.diagnostics,
+        })
+    }
+
+    pub fn standalone_save(
+        &self,
+        raw_path: &str,
+        content: &str,
+        expected_sha: Option<&str>,
+    ) -> ApiResult<NoteSaveResult> {
+        let canon = self.verify_allowed_standalone(raw_path)?;
+        if let Some(exp) = expected_sha {
+            let disk_bytes = fs::read(&canon).map_err(|e| ApiError::simple("io", e.to_string()))?;
+            let disk_sha = blake3_hex(&disk_bytes);
+            if disk_sha != exp {
+                return Err(ApiError {
+                    code: "conflict".into(),
+                    message: "文件已在外部被修改，请先刷新或选择强制覆盖".into(),
+                    conflict: Some(ConflictInfo {
+                        rel_path: strip_verbatim_prefix(&canon),
+                        expected_sha: exp.to_string(),
+                        disk_sha,
+                    }),
+                });
+            }
+        }
+        let parent = canon
+            .parent()
+            .ok_or_else(|| ApiError::simple("io", "无法获取目标目录"))?;
+        let tmp_name = format!(".yundian-tmp-{}", Uuid::new_v4().simple());
+        let tmp_path = parent.join(tmp_name);
+        fs::write(&tmp_path, content.as_bytes())
+            .map_err(|e| ApiError::simple("io", e.to_string()))?;
+        if let Err(err) = fs::rename(&tmp_path, &canon) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(ApiError::simple("io", err.to_string()));
+        }
+        let content_sha = blake3_hex(content.as_bytes());
+        let parsed = parse_markdown(content);
+        Ok(NoteSaveResult {
+            content_sha,
+            line_ending: parsed.line_ending,
+            properties: parsed.properties,
+            headings: parsed.headings,
+            diagnostics: parsed.diagnostics,
+        })
+    }
+
+    pub fn file_assoc_status(&self) -> FileAssocStatusDto {
+        query_file_assoc_status()
+    }
+
+    pub fn file_assoc_register(&self) -> ApiResult<FileAssocStatusDto> {
+        register_file_assoc_hkcu()?;
+        Ok(query_file_assoc_status())
     }
 
     pub fn save_clipboard_image(&self, base64_data: &str, ext: &str) -> ApiResult<String> {
@@ -1626,4 +1993,212 @@ fn save_settings(path: &Path, settings: &AppSettings) -> ApiResult<()> {
     let json = serde_json::to_string_pretty(settings)
         .map_err(|e| ApiError::simple("io", e.to_string()))?;
     fs::write(path, json).map_err(|e| ApiError::simple("io", e.to_string()))
+}
+
+fn validate_trash_filename(name: &str) -> ApiResult<String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty()
+        || trimmed == "."
+        || trimmed == ".."
+        || trimmed == ".manifest.json"
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains('\0')
+    {
+        return Err(ApiError::simple("validation", "非法的回收站文件名"));
+    }
+    Ok(trimmed.to_string())
+}
+
+fn strip_trash_timestamp(name: &str) -> String {
+    if let Some((prefix, rest)) = name.split_once('_')
+        && !prefix.is_empty()
+        && prefix.bytes().all(|b| b.is_ascii_digit())
+        && !rest.is_empty()
+    {
+        return rest.to_string();
+    }
+    name.to_string()
+}
+
+fn load_trash_manifest(trash_dir: &Path) -> BTreeMap<String, String> {
+    fs::read_to_string(trash_dir.join(".manifest.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+fn save_trash_manifest(trash_dir: &Path, manifest: &BTreeMap<String, String>) -> ApiResult<()> {
+    let json = serde_json::to_string_pretty(manifest)
+        .map_err(|e| ApiError::simple("io", e.to_string()))?;
+    fs::write(trash_dir.join(".manifest.json"), json)
+        .map_err(|e| ApiError::simple("io", e.to_string()))
+}
+
+fn pick_non_conflicting_rel_path(vault: &VaultManager, preferred: &str) -> ApiResult<RelPath> {
+    let base_rel = validate_safe_rel_path(vault, preferred)?;
+    if !vault.resolve(&base_rel).exists() {
+        return Ok(base_rel);
+    }
+    let full = base_rel.as_str();
+    let (parent, file_name) = match full.rsplit_once('/') {
+        Some((p, f)) => (Some(p), f),
+        None => (None, full),
+    };
+    let (stem, ext) = if let Some(stripped) = file_name.strip_suffix(".ydbase.yaml") {
+        (stripped, ".ydbase.yaml")
+    } else if let Some((s, _)) = file_name.rsplit_once('.') {
+        (s, &file_name[s.len()..])
+    } else {
+        (file_name, "")
+    };
+    for i in 1..=999 {
+        let suffix = if i == 1 {
+            " (recovered)".to_string()
+        } else {
+            format!(" (recovered {i})")
+        };
+        let candidate = match parent {
+            Some(p) => format!("{p}/{stem}{suffix}{ext}"),
+            None => format!("{stem}{suffix}{ext}"),
+        };
+        let rel = validate_safe_rel_path(vault, &candidate)?;
+        if !vault.resolve(&rel).exists() {
+            return Ok(rel);
+        }
+    }
+    Err(ApiError::simple("io", "无法生成不冲突的恢复文件名"))
+}
+
+fn is_markdown_path(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown"))
+}
+
+fn strip_verbatim_prefix(path: &Path) -> String {
+    let s = path.to_string_lossy().to_string();
+    s.strip_prefix(r"\\?\").unwrap_or(&s).to_string()
+}
+
+#[cfg(windows)]
+fn query_file_assoc_status() -> FileAssocStatusDto {
+    use winreg::RegKey;
+    use winreg::enums::HKEY_CURRENT_USER;
+
+    let exe_path = std::env::current_exe()
+        .map(|p| strip_verbatim_prefix(&p))
+        .unwrap_or_default();
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let expected_cmd = format!("\"{exe_path}\" \"%1\"");
+    let registered = hkcu
+        .open_subkey(r"Software\Classes\Yundian.Markdown\shell\open\command")
+        .and_then(|k| k.get_value::<String, _>(""))
+        .is_ok_and(|cmd| cmd.eq_ignore_ascii_case(&expected_cmd));
+
+    let current_prog_id = hkcu
+        .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.md\UserChoice")
+        .and_then(|k| k.get_value::<String, _>("ProgId"))
+        .ok()
+        .or_else(|| {
+            hkcu.open_subkey(r"Software\Classes\.md")
+                .and_then(|k| k.get_value::<String, _>(""))
+                .ok()
+                .filter(|s| !s.is_empty())
+        });
+
+    let is_default_md = current_prog_id
+        .as_deref()
+        .is_some_and(|p| p.eq_ignore_ascii_case("Yundian.Markdown"));
+
+    FileAssocStatusDto {
+        supported: true,
+        registered,
+        is_default_md,
+        current_prog_id,
+        exe_path,
+    }
+}
+
+#[cfg(not(windows))]
+fn query_file_assoc_status() -> FileAssocStatusDto {
+    FileAssocStatusDto {
+        supported: false,
+        registered: false,
+        is_default_md: false,
+        current_prog_id: None,
+        exe_path: String::new(),
+    }
+}
+
+#[cfg(windows)]
+fn register_file_assoc_hkcu() -> ApiResult<()> {
+    use winreg::RegKey;
+    use winreg::enums::HKEY_CURRENT_USER;
+
+    let exe_path = std::env::current_exe()
+        .map(|p| strip_verbatim_prefix(&p))
+        .map_err(|e| ApiError::simple("io", e.to_string()))?;
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+
+    let (prog, _) = hkcu
+        .create_subkey(r"Software\Classes\Yundian.Markdown")
+        .map_err(|e| ApiError::simple("registry", e.to_string()))?;
+    prog.set_value("", &"Markdown 文档")
+        .map_err(|e| ApiError::simple("registry", e.to_string()))?;
+
+    let (icon, _) = hkcu
+        .create_subkey(r"Software\Classes\Yundian.Markdown\DefaultIcon")
+        .map_err(|e| ApiError::simple("registry", e.to_string()))?;
+    icon.set_value("", &format!("\"{exe_path}\",0"))
+        .map_err(|e| ApiError::simple("registry", e.to_string()))?;
+
+    let (cmd, _) = hkcu
+        .create_subkey(r"Software\Classes\Yundian.Markdown\shell\open\command")
+        .map_err(|e| ApiError::simple("registry", e.to_string()))?;
+    cmd.set_value("", &format!("\"{exe_path}\" \"%1\""))
+        .map_err(|e| ApiError::simple("registry", e.to_string()))?;
+
+    for ext in [".md", ".markdown"] {
+        let (owp, _) = hkcu
+            .create_subkey(format!(r"Software\Classes\{ext}\OpenWithProgids"))
+            .map_err(|e| ApiError::simple("registry", e.to_string()))?;
+        owp.set_value("Yundian.Markdown", &"")
+            .map_err(|e| ApiError::simple("registry", e.to_string()))?;
+    }
+
+    let (caps, _) = hkcu
+        .create_subkey(r"Software\Yundian\Capabilities")
+        .map_err(|e| ApiError::simple("registry", e.to_string()))?;
+    caps.set_value("ApplicationName", &"Yundian（云点）")
+        .map_err(|e| ApiError::simple("registry", e.to_string()))?;
+    caps.set_value(
+        "ApplicationDescription",
+        &"本地优先 Markdown 与知识库编辑器",
+    )
+    .map_err(|e| ApiError::simple("registry", e.to_string()))?;
+
+    let (fa, _) = hkcu
+        .create_subkey(r"Software\Yundian\Capabilities\FileAssociations")
+        .map_err(|e| ApiError::simple("registry", e.to_string()))?;
+    fa.set_value(".md", &"Yundian.Markdown")
+        .map_err(|e| ApiError::simple("registry", e.to_string()))?;
+    fa.set_value(".markdown", &"Yundian.Markdown")
+        .map_err(|e| ApiError::simple("registry", e.to_string()))?;
+
+    let (reg_apps, _) = hkcu
+        .create_subkey(r"Software\RegisteredApplications")
+        .map_err(|e| ApiError::simple("registry", e.to_string()))?;
+    reg_apps
+        .set_value("Yundian", &r"Software\Yundian\Capabilities")
+        .map_err(|e| ApiError::simple("registry", e.to_string()))?;
+
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn register_file_assoc_hkcu() -> ApiResult<()> {
+    Err(ApiError::simple(
+        "unsupported",
+        "当前平台暂不支持自动注册文件关联",
+    ))
 }

@@ -1596,8 +1596,8 @@ body,
 }
 .yd-outline-fab {
   position: absolute;
-  top: 10px;
-  right: 12px;
+  bottom: 14px;
+  right: 14px;
   z-index: 15;
   display: inline-flex;
   align-items: center;
@@ -2070,4 +2070,173 @@ body,
   font-size: 11px;
   color: var(--text-primary);
   pointer-events: none;
+}
+
+/* Phase 1 (P0) UX: Find/Replace panel, Source/Reading modes, Context menus, Split pane, Tab dots */
+.yd-tb-mode-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  padding-left: 6px;
+  border-left: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.cm-editor .cm-panels {
+  background: var(--bg-sidebar);
+  color: var(--text-primary);
+  border-bottom: 1px solid var(--border-subtle);
+  z-index: 8;
+}
+.cm-panel.cm-search {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 7px;
+  padding: 6px 32px 6px 12px;
+  font-family: var(--font-sans);
+  font-size: 12px;
+}
+.cm-panel.cm-search input.cm-textfield {
+  height: 25px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 12px;
+  outline: none;
+}
+.cm-panel.cm-search input.cm-textfield:focus {
+  border-color: var(--accent-border);
+}
+.cm-panel.cm-search button.cm-button {
+  height: 25px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  background-image: none;
+  color: var(--text-primary);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.cm-panel.cm-search button.cm-button:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+.cm-panel.cm-search label {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.cm-panel.cm-search [name="close"] {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.cm-panel.cm-search [name="close"]:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.cm-searchMatch {
+  background-color: rgba(250, 204, 21, 0.34) !important;
+  border-radius: 2px;
+}
+[data-theme="dark"] .cm-searchMatch {
+  background-color: rgba(250, 204, 21, 0.28) !important;
+  color: #fef08a;
+}
+.cm-searchMatch-selected {
+  background-color: rgba(245, 158, 11, 0.62) !important;
+  outline: 1px solid var(--warning);
+}
+.cm-selectionMatch {
+  background-color: var(--accent-soft) !important;
+  border-radius: 2px;
+}
+
+.yd-editor-source .cm-editor .cm-content {
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+  line-height: 1.65;
+}
+.yd-editor-reading .cm-editor .cm-cursor,
+.yd-editor-reading .cm-editor .cm-dropCursor {
+  display: none !important;
+}
+.yd-editor-reading .cm-editor .yd-block-handle {
+  display: none !important;
+}
+
+.yd-tree-drop-target {
+  background: var(--accent-soft) !important;
+  outline: 1.5px dashed var(--accent);
+  outline-offset: -1px;
+}
+
+.yd-ctx-menu {
+  position: fixed;
+  z-index: 90;
+  min-width: 176px;
+  padding: 4px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-lg);
+}
+.yd-ctx-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.yd-ctx-item:hover {
+  background: var(--bg-hover);
+}
+.yd-ctx-item.is-danger {
+  color: var(--danger);
+}
+.yd-ctx-item.is-danger:hover {
+  background: var(--danger-soft);
+}
+.yd-ctx-divider {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--border-subtle);
+}
+
+.yd-tab-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+}
+.yd-tab-dot.is-dirty {
+  background: var(--accent);
+}
+.yd-tab-dot.is-conflict {
+  background: var(--warning);
+}
+
+@media (max-width: 899px) {
+  .yd-split-pane {
+    display: none;
+  }
 }

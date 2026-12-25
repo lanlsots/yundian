@@ -454,3 +454,131 @@ fn graph_insert_wikilink_presets_and_db_scope_adversarial() {
     .unwrap();
     assert!(svc.graph_list_presets().unwrap().is_empty());
 }
+
+#[test]
+fn trash_list_restore_conflict_and_traversal_guards() {
+    let (vdir, _cdir, svc) = setup_service();
+    svc.create_note("Projects/Doc.md", Some("# Original\n"))
+        .unwrap();
+    svc.delete_note("Projects/Doc.md").unwrap();
+    assert!(!vdir.path().join("Projects/Doc.md").exists());
+
+    let listed = svc.list_trash().unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].original_rel_path, "Projects/Doc.md");
+    let trash_name = listed[0].trash_name.clone();
+
+    // Path traversal / manifest access must be rejected strictly.
+    assert!(svc.restore_trash("../evil.md").is_err());
+    assert!(svc.restore_trash("a/b.md").is_err());
+    assert!(svc.restore_trash(".manifest.json").is_err());
+    assert!(svc.purge_trash(Some("../evil.md")).is_err());
+
+    // Recreate note at original location to force conflict-safe suffix on restore.
+    svc.create_note("Projects/Doc.md", Some("# Recreated\n"))
+        .unwrap();
+    let restored = svc.restore_trash(&trash_name).unwrap();
+    assert_eq!(restored, "Projects/Doc (recovered).md");
+    assert_eq!(svc.read_note(&restored).unwrap().content, "# Original\n");
+    assert_eq!(
+        svc.read_note("Projects/Doc.md").unwrap().content,
+        "# Recreated\n"
+    );
+    assert!(svc.list_trash().unwrap().is_empty());
+
+    // Delete again and purge all.
+    svc.delete_note(&restored).unwrap();
+    assert_eq!(svc.list_trash().unwrap().len(), 1);
+    assert_eq!(svc.purge_trash(None).unwrap(), 1);
+    assert!(svc.list_trash().unwrap().is_empty());
+}
+
+#[test]
+fn standalone_file_allowlist_conflict_and_vault_detection() {
+    let (vdir, cdir, svc) = setup_service();
+    let outside = cdir.path().join("external.md");
+    fs::write(&outside, "# External\n").unwrap();
+    let outside_str = outside.to_str().unwrap().to_string();
+
+    // Unapproved external path must be rejected strictly.
+    assert!(svc.standalone_read(&outside_str).is_err());
+
+    // Non-markdown files must be rejected even if passed on CLI.
+    let txt = cdir.path().join("secret.txt");
+    fs::write(&txt, "nope").unwrap();
+    assert!(svc.approve_standalone_file(txt.to_str().unwrap()).is_err());
+
+    // Simulate OS launch args approval.
+    let ingested = svc.ingest_external_args(vec![
+        "yundian-desktop.exe".into(),
+        "--some-flag".into(),
+        outside_str.clone(),
+    ]);
+    assert_eq!(ingested.len(), 1);
+    let pending = svc.take_pending_external_files();
+    assert_eq!(pending.len(), 1);
+    assert!(svc.take_pending_external_files().is_empty());
+
+    let doc = svc.standalone_read(&pending[0]).unwrap();
+    assert_eq!(doc.content, "# External\n");
+    assert!(doc.vault_rel_path.is_none());
+
+    // Save with matching SHA succeeds; stale SHA returns conflict.
+    let saved = svc
+        .standalone_save(&pending[0], "# Updated\n", Some(&doc.content_sha))
+        .unwrap();
+    assert!(
+        svc.standalone_save(&pending[0], "# Stale\n", Some(&doc.content_sha))
+            .is_err()
+    );
+    assert_eq!(fs::read_to_string(&outside).unwrap(), "# Updated\n");
+    assert!(!saved.content_sha.is_empty());
+
+    // File inside currently open Vault reports vault_rel_path cleanly.
+    svc.create_note("Inbox/Inside.md", Some("# Inside\n"))
+        .unwrap();
+    let inside_abs = vdir.path().join("Inbox/Inside.md");
+    svc.approve_standalone_file(inside_abs.to_str().unwrap())
+        .unwrap();
+    let inside_doc = svc.standalone_read(inside_abs.to_str().unwrap()).unwrap();
+    assert_eq!(
+        inside_doc.vault_rel_path.as_deref(),
+        Some("Inbox/Inside.md")
+    );
+}
+
+#[test]
+fn dropped_paths_classifies_authorizes_and_filters() {
+    let (vdir, cdir, svc) = setup_service();
+    let dropped_md = cdir.path().join("dragged.md");
+    let dropped_txt = cdir.path().join("ignore.txt");
+    let dropped_folder = vdir.path().join("SubVault");
+    fs::write(&dropped_md, "# Dragged\n").unwrap();
+    fs::write(&dropped_txt, "skip me").unwrap();
+    fs::create_dir_all(&dropped_folder).unwrap();
+
+    // Unsupported file only -> ignored_count == 1, nothing authorized.
+    let only_bad = svc.ingest_dropped_paths(std::slice::from_ref(&dropped_txt));
+    assert!(only_bad.opened_files.is_empty());
+    assert!(only_bad.vault_dir.is_none());
+    assert_eq!(only_bad.ignored_count, 1);
+
+    // Folder only -> classified as vault_dir.
+    let folder_res = svc.ingest_dropped_paths(std::slice::from_ref(&dropped_folder));
+    assert!(folder_res.opened_files.is_empty());
+    assert!(folder_res.vault_dir.is_some());
+    assert_eq!(folder_res.ignored_count, 0);
+
+    // Mixed drop -> markdown authorized & readable, duplicate deduped, txt ignored.
+    let mixed = svc.ingest_dropped_paths(&[
+        dropped_md.clone(),
+        dropped_md.clone(),
+        dropped_txt,
+        dropped_folder,
+    ]);
+    assert_eq!(mixed.opened_files.len(), 1);
+    assert!(mixed.vault_dir.is_some());
+    assert_eq!(mixed.ignored_count, 1);
+    let doc = svc.standalone_read(&mixed.opened_files[0]).unwrap();
+    assert_eq!(doc.content, "# Dragged\n");
+}

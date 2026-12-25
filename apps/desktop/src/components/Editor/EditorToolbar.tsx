@@ -1,16 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
 import type { EditorView } from '@codemirror/view';
+import { openSearchPanel } from '@codemirror/search';
 import {
   AlertCircle,
   AlertTriangle,
   Bold,
+  BookOpen,
   ChevronDown,
   ChevronUp,
   Code,
+  Code2,
   Columns2,
   Columns3,
   Database,
   ExternalLink,
+  Eye,
   GanttChart,
   GitBranch,
   Hash,
@@ -26,13 +30,16 @@ import {
   List,
   ListOrdered,
   ListTodo,
+  Maximize2,
   MessageSquareText,
+  Minimize2,
   Minus,
   Network,
   PieChart,
   Plus,
   Quote,
   Redo2,
+  Search,
   Sigma,
   SquareCode,
   Strikethrough,
@@ -107,6 +114,10 @@ export function EditorToolbar({
   onRequestNewDb,
 }: EditorToolbarProps) {
   const databases = useAppStore((s) => s.databases);
+  const editorMode = useAppStore((s) => s.editorMode);
+  const setEditorMode = useAppStore((s) => s.setEditorMode);
+  const zenMode = useAppStore((s) => s.zenMode);
+  const toggleZenMode = useAppStore((s) => s.toggleZenMode);
   const [visible, setVisible] = useState<boolean>(() => {
     try {
       return window.localStorage.getItem(TOOLBAR_STORAGE_KEY) !== 'false';
@@ -156,20 +167,76 @@ export function EditorToolbar({
     withView((v) => runBlockTemplate(v, id, lang));
   };
 
+  const modeControls = (
+    <div className="yd-tb-mode-group">
+      <ToolbarButton
+        testId="tb-find"
+        icon={<Search size={13.5} />}
+        label={t(lang, 'findInNote')}
+        hint={`${t(lang, 'findInNote')} (Ctrl+F / Ctrl+H)`}
+        onClick={() => withView((v) => openSearchPanel(v))}
+      />
+      <div className="yd-wb-seg" role="group" aria-label="Editor mode">
+        {(
+          [
+            { id: 'live', label: t(lang, 'editorModeLive'), icon: <Eye size={11} /> },
+            { id: 'source', label: t(lang, 'editorModeSource'), icon: <Code2 size={11} /> },
+            { id: 'reading', label: t(lang, 'editorModeReading'), icon: <BookOpen size={11} /> },
+          ] as const
+        ).map((m) => (
+          <button
+            key={m.id}
+            type="button"
+            data-testid={`editor-mode-${m.id}`}
+            title={`${m.label} (Ctrl+Shift+M)`}
+            className={`inline-flex items-center gap-1${editorMode === m.id ? ' active' : ''}`}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => setEditorMode(m.id)}
+          >
+            {m.icon}
+            <span>{m.label}</span>
+          </button>
+        ))}
+      </div>
+      <ToolbarButton
+        testId="editor-zen-btn"
+        icon={zenMode ? <Minimize2 size={13.5} /> : <Maximize2 size={13.5} />}
+        label={zenMode ? t(lang, 'exitZenMode') : t(lang, 'zenMode')}
+        hint={`${zenMode ? t(lang, 'exitZenMode') : t(lang, 'zenMode')} (Ctrl+\\)`}
+        active={zenMode}
+        onClick={toggleZenMode}
+      />
+    </div>
+  );
+
+  if (editorMode === 'reading') {
+    return (
+      <div role="toolbar" aria-label={t(lang, 'editorModeReading')} className="yd-editor-toolbar">
+        <div className="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)] px-1">
+          <BookOpen size={12.5} />
+          <span>{t(lang, 'editorModeReading')}</span>
+        </div>
+        {modeControls}
+      </div>
+    );
+  }
+
   if (!visible) {
     return (
       <div className="relative h-0 shrink-0 z-10">
-        <button
-          type="button"
-          data-testid="tb-expand"
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={() => setToolbarVisible(true)}
-          className="absolute top-2 right-3 flex items-center gap-1 h-6 px-2 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)]/92 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] shadow-[var(--shadow-sm)] cursor-pointer transition-colors"
-          title={t(lang, 'tbShowToolbar')}
-        >
-          <ChevronDown size={12} />
-          <span>{t(lang, 'tbShowToolbar')}</span>
-        </button>
+        <div className="absolute top-2 right-3 flex items-center gap-1">
+          <button
+            type="button"
+            data-testid="tb-expand"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => setToolbarVisible(true)}
+            className="flex items-center gap-1 h-6 px-2 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)]/92 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] shadow-[var(--shadow-sm)] cursor-pointer transition-colors"
+            title={t(lang, 'tbShowToolbar')}
+          >
+            <ChevronDown size={12} />
+            <span>{t(lang, 'tbShowToolbar')}</span>
+          </button>
+        </div>
       </div>
     );
   }
@@ -520,6 +587,8 @@ export function EditorToolbar({
             </div>
           )}
         </div>
+
+        {modeControls}
 
         <button
           type="button"

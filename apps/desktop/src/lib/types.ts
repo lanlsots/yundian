@@ -251,7 +251,7 @@ export interface SearchHit {
 
 export interface OpenTab {
   id: string;
-  kind: 'note' | 'database' | 'graph' | 'workbench';
+  kind: 'note' | 'database' | 'graph' | 'workbench' | 'standalone';
   rel_path: string;
   title: string;
 }
@@ -482,6 +482,34 @@ export interface VaultWritingStatsDto {
   total_words: number;
   edge_counts: EdgeKindCountsDto;
   top_relation_keys: KeyCountDto[];
+}
+
+export interface TrashEntryDto {
+  trash_name: string;
+  original_rel_path: string;
+  size_bytes: number;
+  deleted_at_ms: number;
+}
+
+export interface StandaloneNoteDocument {
+  abs_path: string;
+  parent_dir: string;
+  vault_rel_path: string | null;
+  title: string;
+  content: string;
+  content_sha: string;
+  line_ending: LineEnding;
+  properties: Record<string, PropertyValue>;
+  headings: HeadingRef[];
+  diagnostics: Diagnostic[];
+}
+
+export interface FileAssocStatusDto {
+  supported: boolean;
+  registered: boolean;
+  is_default_md: boolean;
+  current_prog_id: string | null;
+  exe_path: string;
 }
 
 export function isApiError(e: unknown): e is ApiError {
