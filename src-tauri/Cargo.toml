@@ -1,0 +1,36 @@
+[package]
+name = "yundian-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Yundian (云点) local-first Markdown + typed database desktop knowledge base"
+
+[lib]
+name = "yundian_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+core-model.workspace = true
+core-parser.workspace = true
+core-vault.workspace = true
+core-index.workspace = true
+core-query.workspace = true
+core-search.workspace = true
+core-graph.workspace = true
+
+base64.workspace = true
+directories.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml_ng.workspace = true
+uuid.workspace = true
+walkdir.workspace = true
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+
+[dev-dependencies]
+tempfile.workspace = true

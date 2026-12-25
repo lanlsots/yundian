@@ -1,0 +1,456 @@
+use std::collections::BTreeMap;
+use std::fs;
+
+use core_model::{DatabaseSpec, FilterExpr, FilterOp, PropertyValue, SearchQuery};
+use core_parser::parse_markdown;
+use tempfile::tempdir;
+use yundian_desktop_lib::service::{AppService, is_safe_external_url};
+
+fn setup_service() -> (tempfile::TempDir, tempfile::TempDir, AppService) {
+    let vault_dir = tempdir().unwrap();
+    let cache_dir = tempdir().unwrap();
+    let settings_path = cache_dir.path().join("settings.json");
+    let svc = AppService::with_settings_path(settings_path);
+    svc.open_vault(vault_dir.path().to_str().unwrap(), Some(cache_dir.path()))
+        .unwrap();
+    (vault_dir, cache_dir, svc)
+}
+
+#[test]
+fn rejects_path_traversal_reserved_windows_names_and_bad_chars() {
+    let (_v, _c, svc) = setup_service();
+    let bad_paths = [
+        "../escape.md",
+        "folder/../../escape.md",
+        "C:\\Windows\\win.ini",
+        "/etc/passwd",
+        "CON.md",
+        "con",
+        "PRN.md",
+        "AUX.md",
+        "NUL.md",
+        "COM1.md",
+        "LPT9.md",
+        "bad<name>.md",
+        "bad>name.md",
+        "bad:name.md",
+        "bad|name.md",
+        "bad?name.md",
+        "bad*name.md",
+        "trailing. ",
+        "trailing.",
+        "null\0byte.md",
+    ];
+    for path in bad_paths {
+        let res = svc.create_note(path, Some("nope"));
+        assert!(res.is_err(), "expected rejection for path: {path:?}");
+        let rd = svc.read_note(path);
+        assert!(rd.is_err(), "expected read rejection for path: {path:?}");
+    }
+}
+
+#[test]
+fn blocks_unsafe_external_url_schemes() {
+    assert!(!is_safe_external_url("javascript:alert(1)"));
+    assert!(!is_safe_external_url("JAVASCRIPT:alert(1)"));
+    assert!(!is_safe_external_url("file:///C:/Windows/System32/cmd.exe"));
+    assert!(!is_safe_external_url(
+        "data:text/html,<script>alert(1)</script>"
+    ));
+    assert!(!is_safe_external_url("cmd://calc"));
+    assert!(!is_safe_external_url("vbscript:msgbox(1)"));
+    assert!(is_safe_external_url("https://example.com"));
+    assert!(is_safe_external_url("http://127.0.0.1:8080/ok"));
+    assert!(is_safe_external_url("mailto:hello@example.com"));
+}
+
+#[test]
+fn enforces_conflict_detection_on_note_save_and_db_cell_update() {
+    let (vdir, _c, svc) = setup_service();
+    let db = svc.create_database("Tasks", "任务").unwrap();
+    let row = svc
+        .create_database_row(
+            &db,
+            "冲突测试",
+            BTreeMap::from([("status".into(), PropertyValue::Text("todo".into()))]),
+        )
+        .unwrap();
+
+    // Simulate external tool editing the file on disk.
+    let abs = vdir.path().join(row.rel_path.replace('/', "\\"));
+    let external_text = "---\ntitle: 冲突测试\nstatus: doing\n---\n\n外部修改内容\n";
+    fs::write(&abs, external_text).unwrap();
+
+    // Saving with stale SHA must fail with Conflict and NOT overwrite disk.
+    let save_err = svc
+        .save_note(&row.rel_path, "stale overwrite", Some(&row.content_sha))
+        .unwrap_err();
+    assert_eq!(save_err.code, "conflict");
+    assert!(save_err.conflict.is_some());
+    assert_eq!(fs::read_to_string(&abs).unwrap(), external_text);
+
+    // Updating a database cell with stale SHA must also fail with Conflict.
+    let cell_err = svc
+        .update_database_cell(
+            &db,
+            &row.rel_path,
+            "status",
+            PropertyValue::Text("done".into()),
+            Some(&row.content_sha),
+        )
+        .unwrap_err();
+    assert_eq!(cell_err.code, "conflict");
+    assert_eq!(fs::read_to_string(&abs).unwrap(), external_text);
+}
+
+#[test]
+fn lossless_roundtrip_across_bom_crlf_comments_columns_and_rename() {
+    let (vdir, _c, svc) = setup_service();
+    let db = svc.create_database("Work", "工作").unwrap();
+
+    let raw_target = "\u{feff}---\r\n# 顶部注释\r\ntitle: '目标文档'\r\nstatus: todo  # 行内注释\r\ntags:\r\n  - rust\r\n---\r\n\r\n* 星号列表保留\r\n\r\n:::columns [50, 50]\r\n:::column\r\n左栏内容\r\n:::\r\n:::column\r\n右栏内容\r\n:::\r\n:::\r\n";
+    svc.create_note("Work/目标文档.md", Some(raw_target))
+        .unwrap();
+
+    let ref_note =
+        "引用 [[目标文档#小节|别名]] 与 `[[目标文档]]`\r\n```md\r\n[[目标文档]]\r\n```\r\n";
+    svc.create_note("引用者.md", Some(ref_note)).unwrap();
+
+    // 1. Database cell edit must preserve BOM, CRLF, top comment, inline comment, single quotes, `*` bullet.
+    let doc_before = svc.read_note("Work/目标文档.md").unwrap();
+    svc.update_database_cell(
+        &db,
+        "Work/目标文档.md",
+        "status",
+        PropertyValue::Text("done".into()),
+        Some(&doc_before.content_sha),
+    )
+    .unwrap();
+    let after_cell = fs::read_to_string(vdir.path().join("Work\\目标文档.md")).unwrap();
+    assert!(after_cell.starts_with("\u{feff}---\r\n# 顶部注释\r\n"));
+    assert!(after_cell.contains("title: '目标文档'\r\n"));
+    assert!(after_cell.contains("status: done  # 行内注释\r\n"));
+    assert!(after_cell.contains("* 星号列表保留\r\n"));
+
+    // 2. Column resize must touch ONLY header widths.
+    let parsed = parse_markdown(&after_cell);
+    let doc2 = svc.read_note("Work/目标文档.md").unwrap();
+    svc.patch_columns(
+        "Work/目标文档.md",
+        parsed.columns[0].span,
+        &[35, 65],
+        Some(&doc2.content_sha),
+    )
+    .unwrap();
+    let after_col = fs::read_to_string(vdir.path().join("Work\\目标文档.md")).unwrap();
+    assert!(after_col.contains(":::columns [35, 65]\r\n"));
+    assert!(after_col.contains("status: done  # 行内注释\r\n"));
+
+    // 3. Rename with backlink rewrite preserves heading/alias and skips code fences.
+    let ren = svc
+        .rename_note("Work/目标文档.md", "Work/新目标.md", true)
+        .unwrap();
+    assert_eq!(ren.updated_files, 1);
+    assert_eq!(ren.updated_links, 1);
+    let after_ref = fs::read_to_string(vdir.path().join("引用者.md")).unwrap();
+    assert_eq!(
+        after_ref,
+        "引用 [[新目标#小节|别名]] 与 `[[目标文档]]`\r\n```md\r\n[[目标文档]]\r\n```\r\n"
+    );
+}
+
+#[test]
+fn resists_sql_injection_fts_operator_injection_and_corrupt_inputs() {
+    let (_v, cdir, svc) = setup_service();
+    let db = svc.create_database("DB", "测试库").unwrap();
+    svc.create_note(
+        "DB/正常笔记.md",
+        Some("---\ntitle: 正常笔记\nstatus: todo\n---\n\n云点双链数据库 100%_test\\slash\n"),
+    )
+    .unwrap();
+    svc.create_note(
+        "DB/损坏笔记.md",
+        Some("---\ntitle: [unclosed\n---\n\n:::columns [50, 50]\n:::column\n未闭合\n"),
+    )
+    .unwrap();
+
+    // Adversarial FTS5 & LIKE queries must never error or panic.
+    let evil_queries = [
+        "\"",
+        "\"\"",
+        "NEAR(a b)",
+        "a OR b NOT c",
+        "'; DROP TABLE notes; --",
+        "' OR '1'='1",
+        "()[]{}",
+        "foo*bar()",
+        "100%_test",
+        "\\slash",
+        "云",
+        "双链",
+        "数据库",
+        "C++",
+    ];
+    for q in evil_queries {
+        let res = svc.search_notes(SearchQuery {
+            text: q.into(),
+            tag: None,
+            path_prefix: None,
+            limit: 20,
+        });
+        assert!(
+            res.is_ok(),
+            "search crashed on adversarial query {q:?}: {res:?}"
+        );
+    }
+
+    // Exact LIKE wildcard escaping must match literal `100%_test`.
+    let wild = svc
+        .search_notes(SearchQuery {
+            text: "100%_test".into(),
+            tag: None,
+            path_prefix: None,
+            limit: 10,
+        })
+        .unwrap();
+    assert_eq!(wild.len(), 1);
+    assert_eq!(wild[0].rel_path, "DB/正常笔记.md");
+
+    // Adversarial SQL injection inside .ydbase.yaml FilterExpr.
+    let view_res = svc.read_database_view(&db, Some("main-table")).unwrap();
+    let mut spec: DatabaseSpec = view_res.spec;
+    spec.views[0].filters.push(FilterExpr::Condition {
+        field: "title".into(),
+        op: FilterOp::Contains,
+        value: Some(serde_json::json!("'; DROP TABLE notes; --")),
+    });
+    svc.update_database_spec(&db, spec).unwrap();
+    let injected_view = svc.read_database_view(&db, Some("main-table")).unwrap();
+    assert_eq!(injected_view.total_rows, 0);
+
+    // Table must still exist and hold both notes.
+    let check_all = svc
+        .search_notes(SearchQuery {
+            text: "云点".into(),
+            tag: None,
+            path_prefix: None,
+            limit: 10,
+        })
+        .unwrap();
+    assert_eq!(check_all.len(), 1);
+
+    // Cell validation rejects bad types & schemes.
+    let row = svc.read_note("DB/正常笔记.md").unwrap();
+    assert!(
+        svc.update_database_cell(
+            &db,
+            &row.rel_path,
+            "status",
+            PropertyValue::Text("hacked".into()),
+            None,
+        )
+        .is_err()
+    );
+    assert!(
+        svc.update_database_cell(
+            &db,
+            &row.rel_path,
+            "due",
+            PropertyValue::Text("2026-99-99".into()),
+            None,
+        )
+        .is_err()
+    );
+    assert!(
+        svc.update_database_cell(
+            &db,
+            &row.rel_path,
+            "link",
+            PropertyValue::Text("javascript:alert(1)".into()),
+            None,
+        )
+        .is_err()
+    );
+
+    // Clipboard upload rejects SVG/EXE/invalid base64.
+    assert!(svc.save_clipboard_image("AAAA", "svg").is_err());
+    assert!(svc.save_clipboard_image("AAAA", "exe").is_err());
+    assert!(svc.save_clipboard_image("not!!!base64", "png").is_err());
+
+    let _ = cdir;
+}
+
+#[test]
+fn soft_delete_preserves_file_in_trash_and_updates_index() {
+    let (vdir, _c, svc) = setup_service();
+    svc.create_note("可恢复.md", Some("# 重要内容\n")).unwrap();
+    let trash_path = svc.delete_note("可恢复.md").unwrap();
+    assert!(std::path::Path::new(&trash_path).exists());
+    assert!(!vdir.path().join("可恢复.md").exists());
+    assert!(svc.read_note("可恢复.md").is_err());
+    let hits = svc
+        .search_notes(SearchQuery {
+            text: "重要内容".into(),
+            tag: None,
+            path_prefix: None,
+            limit: 10,
+        })
+        .unwrap();
+    assert!(hits.is_empty());
+}
+
+#[test]
+fn handles_empty_vault_and_duplicate_stems_during_rename() {
+    let (vdir, _c, svc) = setup_service();
+    assert!(svc.list_tree().unwrap().is_empty());
+    assert!(svc.list_databases().unwrap().is_empty());
+    assert!(svc.list_tags().unwrap().is_empty());
+
+    // Duplicate stems in different folders: renaming Notes/Dup.md should rewrite
+    // path-qualified `[[Notes/Dup]]` without hijacking `[[Projects/Dup]]`.
+    svc.create_note("Notes/Dup.md", Some("# Notes Dup\n"))
+        .unwrap();
+    svc.create_note("Projects/Dup.md", Some("# Projects Dup\n"))
+        .unwrap();
+    svc.create_note(
+        "Index.md",
+        Some("Link1: [[Notes/Dup]]\nLink2: [[Projects/Dup]]\n"),
+    )
+    .unwrap();
+
+    svc.rename_note("Notes/Dup.md", "Notes/DupNew.md", true)
+        .unwrap();
+    let idx = fs::read_to_string(vdir.path().join("Index.md")).unwrap();
+    assert!(idx.contains("Link1: [[Notes/DupNew]]"), "got: {idx}");
+    assert!(idx.contains("Link2: [[Projects/Dup]]"), "got: {idx}");
+}
+
+#[test]
+fn graph_insert_wikilink_presets_and_db_scope_adversarial() {
+    use core_model::{GraphLayoutMode, GraphScope, GraphViewPreset, GraphWeightMode};
+
+    let (vdir, _c, svc) = setup_service();
+    let db = svc.create_database("Research", "研究库").unwrap();
+    let target = svc
+        .create_note(
+            "Research/核心概念.md",
+            Some("---\ntitle: 核心概念\nmaturity: evergreen\n---\r\n# 核心概念\r\n\r\n定义。\r\n"),
+        )
+        .unwrap();
+    let src = svc
+        .create_note(
+            "Research/草稿笔记.md",
+            Some("\u{feff}---\r\ntitle: 草稿笔记\r\nstatus: todo # keep\r\n---\r\n\r\n这里提到了 核心概念 但还没加双链。\r\n"),
+        )
+        .unwrap();
+    svc.create_note("Other/外部.md", Some("# 外部\n\n不在研究库内。\n"))
+        .unwrap();
+
+    // 1. Database-scoped graph matches only Research database rows.
+    let scoped = svc
+        .graph_query(GraphScope {
+            db_rel_path: Some(db.clone()),
+            ..GraphScope::default()
+        })
+        .unwrap();
+    let scoped_paths: Vec<_> = scoped
+        .nodes
+        .iter()
+        .filter_map(|n| n.rel_path.as_deref())
+        .collect();
+    assert!(scoped_paths.contains(&"Research/核心概念.md"));
+    assert!(scoped_paths.contains(&"Research/草稿笔记.md"));
+    assert!(!scoped_paths.contains(&"Other/外部.md"));
+
+    // 2. Unlinked mention span shifts cleanly past BOM + CRLF frontmatter.
+    let sug = svc.graph_suggestions(&target.rel_path, 10).unwrap();
+    assert_eq!(sug.unlinked_mentions.len(), 1);
+    let m = &sug.unlinked_mentions[0];
+    assert_eq!(m.matched_text, "核心概念");
+
+    // Stale SHA must be rejected with conflict.
+    let err = svc
+        .graph_insert_wikilink(
+            &src.rel_path,
+            &target.rel_path,
+            Some(m.span),
+            Some(&m.matched_text),
+            Some("stale-sha"),
+        )
+        .unwrap_err();
+    assert_eq!(err.code, "conflict");
+
+    // Mismatched expected text must also be rejected cleanly.
+    let err2 = svc
+        .graph_insert_wikilink(
+            &src.rel_path,
+            &target.rel_path,
+            Some(m.span),
+            Some("错误词"),
+            Some(&src.content_sha),
+        )
+        .unwrap_err();
+    assert_eq!(err2.code, "conflict");
+
+    // Valid insertion replaces only the body mention while preserving BOM, CRLF, and inline YAML comment.
+    let updated = svc
+        .graph_insert_wikilink(
+            &src.rel_path,
+            &target.rel_path,
+            Some(m.span),
+            Some(&m.matched_text),
+            Some(&src.content_sha),
+        )
+        .unwrap();
+    assert!(updated.content.starts_with("\u{feff}---\r\n"));
+    assert!(updated.content.contains("status: todo # keep\r\n"));
+    assert!(
+        updated
+            .content
+            .contains("这里提到了 [[核心概念]] 但还没加双链。")
+    );
+
+    // Re-running suggestions now finds zero unlinked mentions (already linked!).
+    let sug2 = svc.graph_suggestions(&target.rel_path, 10).unwrap();
+    assert!(sug2.unlinked_mentions.is_empty());
+
+    // 3. Vault-stored `.yundian/graph-views.yaml` presets stay hidden from tree and tolerate corruption.
+    let presets = svc
+        .graph_save_preset(GraphViewPreset {
+            id: "".into(),
+            name: "核心研究视角".into(),
+            layout: GraphLayoutMode::ClusterForce,
+            weight_mode: GraphWeightMode::Pagerank,
+            scope: GraphScope {
+                db_rel_path: Some(db),
+                ..GraphScope::default()
+            },
+            show_labels: true,
+        })
+        .unwrap();
+    assert_eq!(presets.len(), 1);
+    assert!(
+        vdir.path()
+            .join(".yundian")
+            .join("graph-views.yaml")
+            .exists()
+    );
+    assert!(
+        svc.list_tree()
+            .unwrap()
+            .iter()
+            .all(|n| n.name != ".yundian")
+    );
+
+    let pid = presets[0].id.clone();
+    assert_eq!(svc.graph_list_presets().unwrap().len(), 1);
+    assert!(svc.graph_delete_preset(&pid).unwrap().is_empty());
+
+    // Corrupt YAML must never panic or break listing.
+    fs::write(
+        vdir.path().join(".yundian").join("graph-views.yaml"),
+        "presets: [broken yaml",
+    )
+    .unwrap();
+    assert!(svc.graph_list_presets().unwrap().is_empty());
+}

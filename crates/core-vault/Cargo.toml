@@ -1,0 +1,18 @@
+[package]
+name = "core-vault"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+core-model.workspace = true
+core-parser.workspace = true
+blake3.workspace = true
+directories.workspace = true
+notify-debouncer-mini.workspace = true
+serde.workspace = true
+uuid.workspace = true
+walkdir.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

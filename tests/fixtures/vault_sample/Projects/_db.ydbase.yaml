@@ -1,0 +1,38 @@
+schema_version: 1
+id: projects-db
+name: 项目进度库
+source:
+  folder: Projects
+  include_subfolders: true
+properties:
+  status:
+    type: select
+    label: 状态
+    options:
+      - { value: todo, label: 待办, color: gray }
+      - { value: doing, label: 进行中, color: blue }
+      - { value: done, label: 已完成, color: green }
+  priority:
+    type: number
+    label: 优先级
+  due:
+    type: date
+    label: 截止日期
+  owner_doc:
+    type: relation
+    label: 关联文档
+  done:
+    type: checkbox
+    label: 完成
+views:
+  - id: main-table
+    name: 表格视图
+    type: table
+    columns: ["title", "status", "priority", "due", "owner_doc", "done"]
+    sorts: [{ field: priority, dir: desc }]
+  - id: main-board
+    name: 看板视图
+    type: kanban
+    group_by: status
+    card_fields: ["priority", "due"]
+    sorts: [{ field: priority, dir: desc }]

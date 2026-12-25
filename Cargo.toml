@@ -1,0 +1,40 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/core-model",
+    "crates/core-parser",
+    "crates/core-vault",
+    "crates/core-index",
+    "crates/core-query",
+    "crates/core-search",
+    "crates/core-graph",
+    "src-tauri",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+core-model = { path = "crates/core-model" }
+core-parser = { path = "crates/core-parser" }
+core-vault = { path = "crates/core-vault" }
+core-index = { path = "crates/core-index" }
+core-query = { path = "crates/core-query" }
+core-search = { path = "crates/core-search" }
+core-graph = { path = "crates/core-graph" }
+
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+serde_yaml_ng = "0.10.0"
+thiserror = "2.0.24"
+pulldown-cmark = "0.13.6"
+blake3 = "1.8.9"
+notify-debouncer-mini = "0.8.0"
+walkdir = "3.1.1"
+directories = "6.0.0"
+uuid = { version = "1.30.0", features = ["v4"] }
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+tempfile = "3"
+base64 = "0.22"
