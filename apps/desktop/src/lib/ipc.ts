@@ -61,6 +61,7 @@ export async function onVaultEvent(
     | 'vault://error'
     | 'external-file://open'
     | 'external-folder://open'
+    | 'external-image://insert'
     | 'drag-drop://state'
     | 'drag-drop://unsupported',
   cb: (payload: unknown) => void,
@@ -191,6 +192,8 @@ export const api = {
   setSettings: (settings: AppSettings) => call<AppSettings>('app_set_settings', { settings }),
   dialogPickFolder: () => call<string | null>('dialog_pick_folder'),
   dialogPickMarkdownFile: () => call<string | null>('dialog_pick_markdown_file'),
+  dialogSaveHtml: (defaultName: string, html: string) =>
+    call<string | null>('dialog_save_html', { defaultName, html }),
   takePendingExternalFiles: () => call<string[]>('take_pending_external_files'),
   standaloneRead: (absPath: string) =>
     call<StandaloneNoteDocument>('standalone_read', { absPath }),

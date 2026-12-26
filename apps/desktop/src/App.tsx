@@ -27,6 +27,7 @@ import { CommandPalette } from './components/CommandPalette/CommandPalette';
 import { YundianEditor } from './components/Editor/YundianEditor';
 import { ActionModal, type ModalRequest } from './components/Modals/ActionModal';
 import { SettingsModal } from './components/Modals/SettingsModal';
+import { ShortcutsModal } from './components/Modals/ShortcutsModal';
 import { TrashModal } from './components/Modals/TrashModal';
 import { Sidebar } from './components/Sidebar/Sidebar';
 import yundianLogo from './assets/yundian-logo.png';
@@ -64,6 +65,9 @@ export function App() {
   const setInspectorOpen = useAppStore((s) => s.setInspectorOpen);
   const setCommandOpen = useAppStore((s) => s.setCommandOpen);
   const setSettingsOpen = useAppStore((s) => s.setSettingsOpen);
+  const setShortcutsOpen = useAppStore((s) => s.setShortcutsOpen);
+  const setSidebarWidth = useAppStore((s) => s.setSidebarWidth);
+  const setInspectorWidth = useAppStore((s) => s.setInspectorWidth);
   const openGraphTab = useAppStore((s) => s.openGraphTab);
   const openWorkbenchTab = useAppStore((s) => s.openWorkbenchTab);
   const graphHealthAutoOpen = useAppStore((s) => s.graphHealthAutoOpen);
@@ -89,6 +93,35 @@ export function App() {
   const [modal, setModal] = useState<ModalRequest>(null);
   const [tabCtxMenu, setTabCtxMenu] = useState<{ x: number; y: number; tab: OpenTab } | null>(null);
   const [dragOverWindow, setDragOverWindow] = useState(false);
+  const [resizingSide, setResizingSide] = useState<'sidebar' | 'inspector' | null>(null);
+
+  const startPanelResize = (
+    side: 'sidebar' | 'inspector',
+    e: React.PointerEvent<HTMLDivElement>,
+  ) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startWidth =
+      side === 'sidebar'
+        ? useAppStore.getState().sidebarWidth
+        : useAppStore.getState().inspectorWidth;
+    setResizingSide(side);
+    const onMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      if (side === 'sidebar') {
+        setSidebarWidth(startWidth + dx);
+      } else {
+        setInspectorWidth(startWidth - dx);
+      }
+    };
+    const onUp = () => {
+      setResizingSide(null);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
 
   useEffect(() => {
     void boot();
@@ -220,6 +253,10 @@ export function App() {
         e.preventDefault();
         setSettingsOpen(true);
       }
+      if ((e.ctrlKey || e.metaKey) && e.key === '/') {
+        e.preventDefault();
+        setShortcutsOpen(!useAppStore.getState().shortcutsOpen);
+      }
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'g') {
         e.preventDefault();
         openGraphTab();
@@ -271,6 +308,7 @@ export function App() {
   }, [
     setCommandOpen,
     setSettingsOpen,
+    setShortcutsOpen,
     openGraphTab,
     openWorkbenchTab,
     openDailyNote,
@@ -468,13 +506,25 @@ export function App() {
       {/* Main Split Workspace */}
       <div className="flex flex-1 min-h-0 overflow-hidden">
         {sidebarOpen && vault && (
-          <Sidebar
-            onNewNote={(folder = '') => setModal({ kind: 'new-note', folder })}
-            onNewFolder={(folder = '') => setModal({ kind: 'new-folder', folder })}
-            onNewDb={(folder = '') => setModal({ kind: 'new-db', folder })}
-            onRename={(node) => setModal({ kind: 'rename', node })}
-            onDelete={(node) => setModal({ kind: 'delete', node })}
-          />
+          <>
+            <Sidebar
+              onNewNote={(folder = '') => setModal({ kind: 'new-note', folder })}
+              onNewFolder={(folder = '') => setModal({ kind: 'new-folder', folder })}
+              onNewDb={(folder = '') => setModal({ kind: 'new-db', folder })}
+              onRename={(node) => setModal({ kind: 'rename', node })}
+              onDelete={(node) => setModal({ kind: 'delete', node })}
+            />
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label={t(lang, 'resizePanelHint')}
+              title={t(lang, 'resizePanelHint')}
+              data-testid="sidebar-resize-handle"
+              onPointerDown={(e) => startPanelResize('sidebar', e)}
+              onDoubleClick={() => setSidebarWidth(264)}
+              className={`yd-resize-handle${resizingSide === 'sidebar' ? ' is-dragging' : ''}`}
+            />
+          </>
         )}
 
         <main className="flex flex-col flex-1 min-w-0 min-h-0 bg-[var(--bg-canvas)]">
@@ -672,7 +722,21 @@ export function App() {
           </footer>
         </main>
 
-        {inspectorOpen && activeTab?.kind === 'note' && <Inspector />}
+        {inspectorOpen && activeTab?.kind === 'note' && (
+          <>
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label={t(lang, 'resizePanelHint')}
+              title={t(lang, 'resizePanelHint')}
+              data-testid="inspector-resize-handle"
+              onPointerDown={(e) => startPanelResize('inspector', e)}
+              onDoubleClick={() => setInspectorWidth(288)}
+              className={`yd-resize-handle${resizingSide === 'inspector' ? ' is-dragging' : ''}`}
+            />
+            <Inspector />
+          </>
+        )}
       </div>
 
       {/* Overlays */}
@@ -681,6 +745,7 @@ export function App() {
         onNewDb={() => setModal({ kind: 'new-db', folder: '' })}
       />
       <SettingsModal />
+      <ShortcutsModal />
       <TrashModal />
       <ActionModal request={modal} onClose={() => setModal(null)} />
 

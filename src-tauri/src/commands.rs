@@ -423,6 +423,52 @@ pub async fn dialog_pick_markdown_file(
 }
 
 #[tauri::command]
+pub async fn dialog_save_html(
+    default_name: String,
+    html: String,
+    app: AppHandle,
+) -> ApiResult<Option<String>> {
+    let safe_name = default_name
+        .chars()
+        .map(|c| match c {
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' | '\0'..='\x1f' => '_',
+            _ => c,
+        })
+        .collect::<String>();
+    let file_name = if safe_name.trim().is_empty() {
+        "yundian-note.html".to_string()
+    } else if safe_name.to_ascii_lowercase().ends_with(".html") {
+        safe_name
+    } else {
+        format!("{safe_name}.html")
+    };
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.dialog()
+        .file()
+        .add_filter("HTML", &["html"])
+        .set_file_name(&file_name)
+        .save_file(move |file| {
+            let _ = tx.send(file.map(|p| p.to_string()));
+        });
+    let picked = rx
+        .recv()
+        .map_err(|e| ApiError::simple("dialog", e.to_string()))?;
+    if let Some(dest) = picked {
+        let path = std::path::PathBuf::from(&dest);
+        if path
+            .extension()
+            .is_none_or(|e| !e.eq_ignore_ascii_case("html") && !e.eq_ignore_ascii_case("htm"))
+        {
+            return Err(ApiError::simple("validation", "导出目标必须为 .html 文件"));
+        }
+        std::fs::write(&path, html.as_bytes())
+            .map_err(|e| ApiError::simple("io", e.to_string()))?;
+        return Ok(Some(dest));
+    }
+    Ok(None)
+}
+
+#[tauri::command]
 pub fn file_assoc_status(state: State<'_, AppState>) -> FileAssocStatusDto {
     state.service.file_assoc_status()
 }

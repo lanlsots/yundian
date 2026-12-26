@@ -85,6 +85,7 @@ export function Sidebar({
 }: SidebarProps) {
   const lang = useAppStore((s) => s.settings.language);
   const vault = useAppStore((s) => s.vault);
+  const sidebarWidth = useAppStore((s) => s.sidebarWidth);
   const tree = useAppStore((s) => s.tree);
   const databases = useAppStore((s) => s.databases);
   const tags = useAppStore((s) => s.tags);
@@ -294,7 +295,11 @@ export function Sidebar({
     : null;
 
   return (
-    <aside className="flex flex-col w-[264px] shrink-0 h-full border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] overflow-hidden">
+    <aside
+      data-testid="sidebar"
+      style={{ width: sidebarWidth }}
+      className="flex flex-col shrink-0 h-full border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] overflow-hidden"
+    >
       <div className="flex items-center justify-between gap-1 px-2.5 py-2.5 border-b border-[var(--border-subtle)]">
         <div className="flex items-center gap-2 min-w-0">
           <img

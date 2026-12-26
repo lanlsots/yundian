@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { CheckCircle2, FileCheck2, FolderOpen, RefreshCw, Trash2, X } from 'lucide-react';
+import { CheckCircle2, ExternalLink, FileCheck2, FolderOpen, Keyboard, RefreshCw, Trash2, X } from 'lucide-react';
 import { t } from '../../i18n';
+import { compareSemver } from '../../lib/exportNote';
 import { api, hasBackend } from '../../lib/ipc';
 import type { FileAssocStatusDto } from '../../lib/types';
 import { useAppStore } from '../../store/useAppStore';
@@ -25,10 +26,18 @@ export function SettingsModal() {
   const templatesFolder = useAppStore((s) => s.templatesFolder);
   const setTemplatesFolder = useAppStore((s) => s.setTemplatesFolder);
   const setTrashModalOpen = useAppStore((s) => s.setTrashModalOpen);
+  const setShortcutsOpen = useAppStore((s) => s.setShortcutsOpen);
   const pushToast = useAppStore((s) => s.pushToast);
 
   const [assocStatus, setAssocStatus] = useState<FileAssocStatusDto | null>(null);
   const [assocBusy, setAssocBusy] = useState(false);
+  const [updateState, setUpdateState] = useState<
+    | { kind: 'idle' }
+    | { kind: 'checking' }
+    | { kind: 'latest' }
+    | { kind: 'available'; tag: string; url: string }
+    | { kind: 'error' }
+  >({ kind: 'idle' });
 
   useEffect(() => {
     if (!open || !hasBackend()) return;
@@ -40,6 +49,29 @@ export function SettingsModal() {
 
   if (!open) return null;
   const lang = settings.language;
+
+  const handleCheckUpdate = async () => {
+    setUpdateState({ kind: 'checking' });
+    try {
+      const resp = await fetch('https://api.github.com/repos/lanlsots/yundian/releases/latest', {
+        headers: { Accept: 'application/vnd.github+json' },
+      });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const data = (await resp.json()) as { tag_name?: string; html_url?: string };
+      const tag = data.tag_name ?? '';
+      if (tag && compareSemver('0.2.0', tag) > 0) {
+        setUpdateState({
+          kind: 'available',
+          tag,
+          url: data.html_url ?? 'https://github.com/lanlsots/yundian/releases/latest',
+        });
+      } else {
+        setUpdateState({ kind: 'latest' });
+      }
+    } catch {
+      setUpdateState({ kind: 'error' });
+    }
+  };
 
   const handleRegisterAssoc = async () => {
     setAssocBusy(true);
@@ -212,11 +244,11 @@ export function SettingsModal() {
                 )}
                 <span className="text-[var(--text-secondary)]">{t(lang, 'fileAssocLabel')}</span>
                 {assocStatus?.is_default_md ? (
-                  <span className="text-[11px] px-1.5 py-0.5 rounded bg-[var(--success-soft)] text-[var(--success)]">
+                  <span className="inline-flex items-center text-[11px] leading-normal px-2 py-0.5 rounded bg-[var(--success-soft)] text-[var(--success)] whitespace-nowrap">
                     {t(lang, 'fileAssocDefault')}
                   </span>
                 ) : assocStatus?.registered ? (
-                  <span className="text-[11px] px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent)]">
+                  <span className="inline-flex items-center text-[11px] leading-normal px-2 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent)] whitespace-nowrap">
                     {t(lang, 'fileAssocRegistered')}
                   </span>
                 ) : null}
@@ -289,6 +321,61 @@ export function SettingsModal() {
               </div>
             </div>
           )}
+
+          <div className="pt-3 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs">
+              <span className="text-[var(--text-secondary)]">{t(lang, 'versionLabel')}</span>
+              <span className="font-mono text-[var(--text-muted)]">v0.2.0</span>
+              {updateState.kind === 'latest' && (
+                <span className="text-[11px] px-1.5 py-0.5 rounded bg-[var(--success-soft)] text-[var(--success)]">
+                  {t(lang, 'updateLatest')}
+                </span>
+              )}
+              {updateState.kind === 'error' && (
+                <span className="text-[11px] text-[var(--danger)]">{t(lang, 'updateFailed')}</span>
+              )}
+              {updateState.kind === 'available' && (
+                <button
+                  type="button"
+                  onClick={() => void api.openUrl(updateState.url)}
+                  className="inline-flex items-center gap-1 text-[11px] px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent)] hover:opacity-90 cursor-pointer"
+                >
+                  <span>
+                    {t(lang, 'updateAvailable')}: {updateState.tag}
+                  </span>
+                  <ExternalLink size={10} />
+                </button>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                data-testid="settings-shortcuts-btn"
+                onClick={() => {
+                  setOpen(false);
+                  setShortcutsOpen(true);
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[var(--border-subtle)] text-xs hover:bg-[var(--bg-hover)] cursor-pointer"
+              >
+                <Keyboard size={12} />
+                <span>{t(lang, 'shortcutsTitle')}</span>
+              </button>
+              <button
+                type="button"
+                data-testid="settings-check-update-btn"
+                disabled={updateState.kind === 'checking'}
+                onClick={() => void handleCheckUpdate()}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[var(--border-subtle)] text-xs hover:bg-[var(--bg-hover)] disabled:opacity-50 cursor-pointer"
+              >
+                <RefreshCw size={12} className={updateState.kind === 'checking' ? 'animate-spin' : ''} />
+                <span>
+                  {updateState.kind === 'checking'
+                    ? t(lang, 'checkingUpdate')
+                    : t(lang, 'checkUpdate')}
+                </span>
+              </button>
+            </div>
+          </div>
         </div>
       </div>
     </div>

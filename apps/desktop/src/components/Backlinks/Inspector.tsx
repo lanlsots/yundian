@@ -8,6 +8,7 @@ import { LocalGraphPanel } from '../Graph/LocalGraphPanel';
 export function Inspector() {
   const lang = useAppStore((s) => s.settings.language);
   const note = useAppStore((s) => s.activeNote);
+  const inspectorWidth = useAppStore((s) => s.inspectorWidth);
   const tab = useAppStore((s) => s.inspectorTab);
   const setTab = useAppStore((s) => s.setInspectorTab);
   const openNote = useAppStore((s) => s.openNote);
@@ -29,7 +30,11 @@ export function Inspector() {
   };
 
   return (
-    <aside className="flex flex-col w-72 shrink-0 h-full border-l border-[var(--border-subtle)] bg-[var(--bg-sidebar)] overflow-hidden">
+    <aside
+      data-testid="inspector"
+      style={{ width: inspectorWidth }}
+      className="flex flex-col shrink-0 h-full border-l border-[var(--border-subtle)] bg-[var(--bg-sidebar)] overflow-hidden"
+    >
       <div className="flex border-b border-[var(--border-subtle)] px-2 pt-1.5 gap-0.5 overflow-x-auto">
         {(
           [

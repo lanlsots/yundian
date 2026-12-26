@@ -6,14 +6,18 @@ import {
   BookOpen,
   CalendarDays,
   Code2,
+  Copy,
   Database,
+  Download,
   FilePlus2,
   FileText,
   FolderOpen,
+  Keyboard,
   LayoutDashboard,
   Maximize2,
   Moon,
   Network,
+  Printer,
   RefreshCw,
   Search,
   Settings,
@@ -21,7 +25,8 @@ import {
   Trash2,
 } from 'lucide-react';
 import { t } from '../../i18n';
-import { api } from '../../lib/ipc';
+import { buildNoteExportHtml, sanitizeFileStem } from '../../lib/exportNote';
+import { api, hasBackend } from '../../lib/ipc';
 import type { SearchHit } from '../../lib/types';
 import { useAppStore } from '../../store/useAppStore';
 
@@ -80,7 +85,9 @@ export function CommandPalette({ onNewNote, onNewDb }: CommandPaletteProps) {
   const toggleTheme = useAppStore((s) => s.toggleTheme);
   const rebuildIndex = useAppStore((s) => s.rebuildIndex);
   const setSettingsOpen = useAppStore((s) => s.setSettingsOpen);
+  const setShortcutsOpen = useAppStore((s) => s.setShortcutsOpen);
   const setTrashModalOpen = useAppStore((s) => s.setTrashModalOpen);
+  const pushToast = useAppStore((s) => s.pushToast);
   const openGraphTab = useAppStore((s) => s.openGraphTab);
   const openWorkbenchTab = useAppStore((s) => s.openWorkbenchTab);
   const cycleEditorMode = useAppStore((s) => s.cycleEditorMode);
@@ -138,6 +145,26 @@ export function CommandPalette({ onNewNote, onNewDb }: CommandPaletteProps) {
       { id: 'mode', label: `${lang === 'zh-CN' ? '命令：切换编辑模式（实时 / 源码 / 阅读）' : 'Command: Cycle Editor Mode'} (Ctrl+Shift+M)`, keywords: 'mode source reading live 模式 源码 阅读 实时', icon: Code2, run: () => cycleEditorMode() },
       { id: 'zen', label: `${lang === 'zh-CN' ? '命令：切换专注写作模式' : 'Command: Toggle Focus Mode'} (Ctrl+\\)`, keywords: 'zen focus 专注', icon: Maximize2, run: () => toggleZenMode() },
       { id: 'trash', label: lang === 'zh-CN' ? '命令：打开回收站' : 'Command: Open Trash', keywords: 'trash delete restore 回收站 恢复', icon: Trash2, run: () => setTrashModalOpen(true) },
+      { id: 'export-html', label: t(lang, 'exportHtml'), keywords: 'export html save 导出', icon: Download, run: () => {
+        const note = useAppStore.getState().activeNote;
+        if (!note) return;
+        const html = buildNoteExportHtml(note.title, note.content);
+        const fn = `${sanitizeFileStem(note.title)}.html`;
+        if (hasBackend()) {
+          void api.dialogSaveHtml(fn, html).then((dest) => {
+            if (dest) pushToast('success', `${t(lang, 'exportedHtml')}: ${dest}`);
+          }).catch((e) => pushToast('error', String(e)));
+        }
+      } },
+      { id: 'export-pdf', label: t(lang, 'exportPrintPdf'), keywords: 'print pdf export 打印 导出', icon: Printer, run: () => window.print() },
+      { id: 'copy-md', label: t(lang, 'copyMarkdown'), keywords: 'copy markdown 复制', icon: Copy, run: () => {
+        const note = useAppStore.getState().activeNote;
+        if (!note) return;
+        void navigator.clipboard.writeText(note.content)
+          .then(() => pushToast('success', t(lang, 'copiedMarkdown')))
+          .catch(() => {});
+      } },
+      { id: 'shortcuts', label: `${t(lang, 'shortcutsTitle')} (Ctrl+/)`, keywords: 'shortcuts hotkeys keys 快捷键 帮助', icon: Keyboard, run: () => setShortcutsOpen(true) },
       { id: 'back', label: `${t(lang, 'navBack')} (Alt+←)`, keywords: 'back history 后退', icon: ArrowLeft, run: () => void navBack() },
       { id: 'forward', label: `${t(lang, 'navForward')} (Alt+→)`, keywords: 'forward history 前进', icon: ArrowRight, run: () => void navForward() },
       { id: 'theme', label: t(lang, 'cmdToggleTheme'), keywords: 'theme dark light 主题 深色 浅色', icon: Moon, run: () => void toggleTheme() },
@@ -156,6 +183,8 @@ export function CommandPalette({ onNewNote, onNewDb }: CommandPaletteProps) {
       cycleEditorMode,
       toggleZenMode,
       setTrashModalOpen,
+      setShortcutsOpen,
+      pushToast,
       navBack,
       navForward,
       toggleTheme,

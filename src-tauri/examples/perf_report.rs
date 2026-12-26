@@ -2,7 +2,11 @@ use std::hint::black_box;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use core_graph::{build_graph, compute_health_report, find_paths, suggest_for_note};
+use core_graph::{
+    GraphSnapshot, build_graph, build_graph_from_snapshot, compute_health_report,
+    compute_health_report_from_snapshot, find_paths, find_paths_from_snapshot, suggest_for_note,
+    suggest_for_note_from_snapshot,
+};
 use core_index::IndexStore;
 use core_model::{GraphScope, PropertyValue, RelPath, SearchQuery};
 use core_parser::parse_markdown;
@@ -270,19 +274,40 @@ views:
         black_box(execute_database_view(&store, "_db.ydbase.yaml", &spec, Some("brd")).unwrap());
     });
 
-    // 6. Graph engine benchmarks
+    // 6. Graph engine benchmarks (uncached SQLite load vs in-memory GraphSnapshot)
     let scope = GraphScope::default();
-    bench("graph: build_graph 1k (PR+Betw+Clusters)", 2, 10, || {
+    bench("graph: build_graph 1k (uncached)", 2, 10, || {
         black_box(build_graph(&store, &scope).unwrap());
     });
-    bench("graph: find_paths (shortest path)", 5, 50, || {
+    bench("graph: find_paths (uncached)", 5, 30, || {
         black_box(find_paths(&store, "c0/Note0000.md", "c0/Note0005.md", true, 6, 3).unwrap());
     });
-    bench("graph: compute_health_report (1k notes)", 2, 15, || {
+    bench("graph: compute_health_report (uncached)", 2, 15, || {
         black_box(compute_health_report(&store).unwrap());
     });
-    bench("graph: suggest_for_note (1k notes)", 2, 10, || {
+    bench("graph: suggest_for_note (uncached)", 2, 10, || {
         black_box(suggest_for_note(&store, "c0/Note0000.md", 10).unwrap());
+    });
+
+    let snap = GraphSnapshot::load(&store).unwrap();
+    bench("graph [cached]: build_graph 1k", 2, 15, || {
+        black_box(build_graph_from_snapshot(&store, &snap, &scope).unwrap());
+    });
+    bench("graph [cached]: find_paths", 5, 50, || {
+        black_box(find_paths_from_snapshot(
+            &snap,
+            "c0/Note0000.md",
+            "c0/Note0005.md",
+            true,
+            6,
+            3,
+        ));
+    });
+    bench("graph [cached]: compute_health_report", 5, 50, || {
+        black_box(compute_health_report_from_snapshot(&snap));
+    });
+    bench("graph [cached]: suggest_for_note", 5, 30, || {
+        black_box(suggest_for_note_from_snapshot(&snap, "c0/Note0000.md", 10));
     });
 
     // 7. Optional read-only real vault parse benchmark (prints aggregates only)

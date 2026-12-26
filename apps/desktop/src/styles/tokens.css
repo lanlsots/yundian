@@ -2240,3 +2240,62 @@ body,
     display: none;
   }
 }
+
+/* Draggable vertical panel resize handles */
+.yd-resize-handle {
+  width: 4px;
+  margin-left: -2px;
+  margin-right: -2px;
+  flex-shrink: 0;
+  cursor: col-resize;
+  position: relative;
+  z-index: 20;
+  background: transparent;
+  transition: background 120ms ease;
+}
+.yd-resize-handle:hover,
+.yd-resize-handle.is-dragging {
+  background: var(--accent-border);
+}
+
+@media print {
+  html,
+  body,
+  #root {
+    height: auto !important;
+    width: auto !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    color: #111111 !important;
+  }
+  header,
+  footer,
+  aside,
+  .yd-resize-handle,
+  .yd-editor-toolbar,
+  .yd-outline-aside,
+  .yd-outline-fab,
+  .yd-split-pane,
+  .yd-ctx-menu,
+  [data-testid="command-palette"],
+  [data-testid="drag-drop-overlay"],
+  .fixed {
+    display: none !important;
+  }
+  main,
+  .yd-editor-wrap,
+  .yd-editor-wrap .cm-editor,
+  .yd-editor-wrap .cm-scroller {
+    height: auto !important;
+    overflow: visible !important;
+    padding: 0 !important;
+  }
+  .yd-editor-wrap .cm-content {
+    max-width: none !important;
+    padding: 0 !important;
+    color: #111111 !important;
+  }
+  .yd-editor-wrap .cm-scroller {
+    background: #ffffff !important;
+  }
+}

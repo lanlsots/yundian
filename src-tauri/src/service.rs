@@ -6,7 +6,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
 use core_graph::{
-    build_graph, build_local_graph, compute_health_report, find_paths, suggest_for_note,
+    GraphSnapshot, build_graph_from_snapshot, build_local_graph_from_snapshot,
+    compute_health_report_from_snapshot, find_paths_from_snapshot, suggest_for_note_from_snapshot,
 };
 use core_index::IndexStore;
 use core_model::{
@@ -248,6 +249,7 @@ pub struct NoteSaveResult {
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct DroppedPathsResult {
     pub opened_files: Vec<String>,
+    pub image_rel_paths: Vec<String>,
     pub vault_dir: Option<String>,
     pub ignored_count: usize,
 }
@@ -255,6 +257,22 @@ pub struct DroppedPathsResult {
 struct OpenVault {
     manager: VaultManager,
     store: IndexStore,
+    graph_snapshot: Option<GraphSnapshot>,
+}
+
+impl OpenVault {
+    fn ensure_graph_snapshot(&mut self) -> ApiResult<&GraphSnapshot> {
+        let cur_gen = self.store.generation();
+        let needs_reload = self
+            .graph_snapshot
+            .as_ref()
+            .is_none_or(|s| s.generation != cur_gen);
+        if needs_reload {
+            let loaded = GraphSnapshot::load(&self.store).map_err(ApiError::from_core)?;
+            self.graph_snapshot = Some(loaded);
+        }
+        Ok(self.graph_snapshot.as_ref().expect("snapshot populated"))
+    }
 }
 
 /// Core UI-independent application service powering both Tauri commands and adversarial tests.
@@ -342,7 +360,11 @@ impl AppService {
             dbs_indexed: stats.dbs_indexed,
         };
 
-        *self.vault.lock().unwrap_or_else(|e| e.into_inner()) = Some(OpenVault { manager, store });
+        *self.vault.lock().unwrap_or_else(|e| e.into_inner()) = Some(OpenVault {
+            manager,
+            store,
+            graph_snapshot: None,
+        });
 
         // Persist recent vault list.
         let mut s = self.get_settings();
@@ -992,11 +1014,43 @@ impl AppService {
                 } else {
                     result.ignored_count += 1;
                 }
+            } else if path.is_file() && is_image_path(path) {
+                if let Ok(rel_asset) = self.import_dropped_image(path) {
+                    result.image_rel_paths.push(rel_asset);
+                } else {
+                    result.ignored_count += 1;
+                }
             } else {
                 result.ignored_count += 1;
             }
         }
         result
+    }
+
+    fn import_dropped_image(&self, path: &Path) -> ApiResult<String> {
+        let safe_ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if !matches!(safe_ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp") {
+            return Err(ApiError::simple("validation", "不支持的图片格式"));
+        }
+        let meta = fs::metadata(path).map_err(|e| ApiError::simple("io", e.to_string()))?;
+        if meta.len() > 20 * 1024 * 1024 {
+            return Err(ApiError::simple("validation", "图片大小超过 20 MB 上限"));
+        }
+        let bytes = fs::read(path).map_err(|e| ApiError::simple("io", e.to_string()))?;
+        let guard = self.vault.lock().unwrap_or_else(|e| e.into_inner());
+        let v = guard.as_ref().ok_or_else(no_vault_err)?;
+        let filename = format!("img-{}.{safe_ext}", Uuid::new_v4().simple());
+        let rel = RelPath::parse(&format!("assets/{filename}")).map_err(ApiError::from_core)?;
+        let abs = v.manager.resolve(&rel);
+        if let Some(parent) = abs.parent() {
+            fs::create_dir_all(parent).map_err(|e| ApiError::simple("io", e.to_string()))?;
+        }
+        fs::write(&abs, &bytes).map_err(|e| ApiError::simple("io", e.to_string()))?;
+        Ok(rel.as_str().to_string())
     }
 
     fn verify_allowed_standalone(&self, raw_path: &str) -> ApiResult<PathBuf> {
@@ -1543,9 +1597,17 @@ impl AppService {
     }
 
     pub fn graph_query(&self, scope: GraphScope) -> ApiResult<GraphPayload> {
-        let guard = self.vault.lock().unwrap_or_else(|e| e.into_inner());
-        let v = guard.as_ref().ok_or_else(no_vault_err)?;
-        build_graph(&v.store, &scope).map_err(ApiError::from_core)
+        let mut guard = self.vault.lock().unwrap_or_else(|e| e.into_inner());
+        let v = guard.as_mut().ok_or_else(no_vault_err)?;
+        let cur_gen = v.store.generation();
+        if v.graph_snapshot
+            .as_ref()
+            .is_none_or(|s| s.generation != cur_gen)
+        {
+            v.graph_snapshot = Some(GraphSnapshot::load(&v.store).map_err(ApiError::from_core)?);
+        }
+        let snap = v.graph_snapshot.as_ref().expect("snapshot populated");
+        build_graph_from_snapshot(&v.store, snap, &scope).map_err(ApiError::from_core)
     }
 
     pub fn graph_local(
@@ -1555,11 +1617,17 @@ impl AppService {
         direction: &str,
         edge_kinds: Vec<GraphEdgeKind>,
     ) -> ApiResult<GraphPayload> {
-        let guard = self.vault.lock().unwrap_or_else(|e| e.into_inner());
-        let v = guard.as_ref().ok_or_else(no_vault_err)?;
+        let mut guard = self.vault.lock().unwrap_or_else(|e| e.into_inner());
+        let v = guard.as_mut().ok_or_else(no_vault_err)?;
         let rel = validate_safe_rel_path(&v.manager, rel_path)?;
-        build_local_graph(&v.store, rel.as_str(), hops, direction, &edge_kinds)
-            .map_err(ApiError::from_core)
+        let snap = v.ensure_graph_snapshot()?;
+        Ok(build_local_graph_from_snapshot(
+            snap,
+            rel.as_str(),
+            hops,
+            direction,
+            &edge_kinds,
+        ))
     }
 
     pub fn graph_find_paths(
@@ -1569,12 +1637,19 @@ impl AppService {
         directed: bool,
         max_depth: usize,
     ) -> ApiResult<Vec<GraphPathResult>> {
-        let guard = self.vault.lock().unwrap_or_else(|e| e.into_inner());
-        let v = guard.as_ref().ok_or_else(no_vault_err)?;
+        let mut guard = self.vault.lock().unwrap_or_else(|e| e.into_inner());
+        let v = guard.as_mut().ok_or_else(no_vault_err)?;
         let from = validate_safe_rel_path(&v.manager, from_rel)?;
         let to = validate_safe_rel_path(&v.manager, to_rel)?;
-        find_paths(&v.store, from.as_str(), to.as_str(), directed, max_depth, 3)
-            .map_err(ApiError::from_core)
+        let snap = v.ensure_graph_snapshot()?;
+        Ok(find_paths_from_snapshot(
+            snap,
+            from.as_str(),
+            to.as_str(),
+            directed,
+            max_depth,
+            3,
+        ))
     }
 
     pub fn graph_suggestions(
@@ -1582,16 +1657,18 @@ impl AppService {
         rel_path: &str,
         limit: usize,
     ) -> ApiResult<GraphSuggestionsBundle> {
-        let guard = self.vault.lock().unwrap_or_else(|e| e.into_inner());
-        let v = guard.as_ref().ok_or_else(no_vault_err)?;
+        let mut guard = self.vault.lock().unwrap_or_else(|e| e.into_inner());
+        let v = guard.as_mut().ok_or_else(no_vault_err)?;
         let rel = validate_safe_rel_path(&v.manager, rel_path)?;
-        suggest_for_note(&v.store, rel.as_str(), limit).map_err(ApiError::from_core)
+        let snap = v.ensure_graph_snapshot()?;
+        Ok(suggest_for_note_from_snapshot(snap, rel.as_str(), limit))
     }
 
     pub fn graph_health(&self) -> ApiResult<GraphHealthReport> {
-        let guard = self.vault.lock().unwrap_or_else(|e| e.into_inner());
-        let v = guard.as_ref().ok_or_else(no_vault_err)?;
-        compute_health_report(&v.store).map_err(ApiError::from_core)
+        let mut guard = self.vault.lock().unwrap_or_else(|e| e.into_inner());
+        let v = guard.as_mut().ok_or_else(no_vault_err)?;
+        let snap = v.ensure_graph_snapshot()?;
+        Ok(compute_health_report_from_snapshot(snap))
     }
 
     pub fn vault_writing_stats(&self) -> ApiResult<VaultWritingStatsDto> {
@@ -2073,6 +2150,15 @@ fn pick_non_conflicting_rel_path(vault: &VaultManager, preferred: &str) -> ApiRe
 fn is_markdown_path(path: &Path) -> bool {
     path.extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown"))
+}
+
+fn is_image_path(path: &Path) -> bool {
+    path.extension().is_some_and(|e| {
+        matches!(
+            e.to_ascii_lowercase().to_str(),
+            Some("png" | "jpg" | "jpeg" | "gif" | "webp")
+        )
+    })
 }
 
 fn strip_verbatim_prefix(path: &Path) -> String {

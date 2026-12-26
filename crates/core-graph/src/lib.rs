@@ -14,17 +14,41 @@ use core_model::{
 };
 use core_query::execute_database_view;
 
-pub fn build_graph(store: &IndexStore, scope: &GraphScope) -> CoreResult<GraphPayload> {
-    let started = Instant::now();
-    let notes = store.load_graph_notes()?;
-    let links = store.load_graph_links()?;
-    let relations = store.load_graph_relations()?;
+/// Immutable in-memory snapshot of indexed graph tables keyed by `IndexStore::generation()`.
+pub struct GraphSnapshot {
+    pub generation: u64,
+    pub notes: Vec<RawGraphNote>,
+    pub links: Vec<RawGraphLink>,
+    pub relations: Vec<RawGraphRelation>,
+}
 
-    let allowed_note_ids = resolve_scope_note_ids(store, &notes, scope)?;
+impl GraphSnapshot {
+    pub fn load(store: &IndexStore) -> CoreResult<Self> {
+        Ok(Self {
+            generation: store.generation(),
+            notes: store.load_graph_notes()?,
+            links: store.load_graph_links()?,
+            relations: store.load_graph_relations()?,
+        })
+    }
+}
+
+pub fn build_graph(store: &IndexStore, scope: &GraphScope) -> CoreResult<GraphPayload> {
+    let snap = GraphSnapshot::load(store)?;
+    build_graph_from_snapshot(store, &snap, scope)
+}
+
+pub fn build_graph_from_snapshot(
+    store: &IndexStore,
+    snapshot: &GraphSnapshot,
+    scope: &GraphScope,
+) -> CoreResult<GraphPayload> {
+    let started = Instant::now();
+    let allowed_note_ids = resolve_scope_note_ids(store, &snapshot.notes, scope)?;
     Ok(assemble_graph(
-        &notes,
-        &links,
-        &relations,
+        &snapshot.notes,
+        &snapshot.links,
+        &snapshot.relations,
         scope,
         &allowed_note_ids,
         started,
@@ -38,13 +62,26 @@ pub fn build_local_graph(
     direction: &str,
     edge_kinds: &[GraphEdgeKind],
 ) -> CoreResult<GraphPayload> {
+    let snap = GraphSnapshot::load(store)?;
+    Ok(build_local_graph_from_snapshot(
+        &snap, center_rel, hops, direction, edge_kinds,
+    ))
+}
+
+pub fn build_local_graph_from_snapshot(
+    snapshot: &GraphSnapshot,
+    center_rel: &str,
+    hops: u8,
+    direction: &str,
+    edge_kinds: &[GraphEdgeKind],
+) -> GraphPayload {
     let started = Instant::now();
-    let notes = store.load_graph_notes()?;
-    let links = store.load_graph_links()?;
-    let relations = store.load_graph_relations()?;
+    let notes = &snapshot.notes;
+    let links = &snapshot.links;
+    let relations = &snapshot.relations;
 
     let Some(center) = notes.iter().find(|n| n.rel_path == center_rel) else {
-        return Ok(empty_payload(started));
+        return empty_payload(started);
     };
 
     let kinds = if edge_kinds.is_empty() {
@@ -65,7 +102,7 @@ pub fn build_local_graph(
     let allow_rels = kinds.contains(&GraphEdgeKind::Relation);
 
     let mut adj: HashMap<i64, Vec<i64>> = HashMap::new();
-    for l in &links {
+    for l in links {
         let Some(dst) = l.dst_note_id else {
             continue;
         };
@@ -90,7 +127,7 @@ pub fn build_local_graph(
         }
     }
     if allow_rels {
-        for r in &relations {
+        for r in relations {
             if let Some(dst) = r.dst_note_id
                 && dst != r.src_note_id
             {
@@ -129,14 +166,7 @@ pub fn build_local_graph(
         ..GraphScope::default()
     };
 
-    Ok(assemble_graph(
-        &notes,
-        &links,
-        &relations,
-        &local_scope,
-        &visited,
-        started,
-    ))
+    assemble_graph(notes, links, relations, &local_scope, &visited, started)
 }
 
 pub fn find_paths(
@@ -147,6 +177,20 @@ pub fn find_paths(
     max_depth: usize,
     k: usize,
 ) -> CoreResult<Vec<GraphPathResult>> {
+    let snap = GraphSnapshot::load(store)?;
+    Ok(find_paths_from_snapshot(
+        &snap, from_rel, to_rel, directed, max_depth, k,
+    ))
+}
+
+pub fn find_paths_from_snapshot(
+    snapshot: &GraphSnapshot,
+    from_rel: &str,
+    to_rel: &str,
+    directed: bool,
+    max_depth: usize,
+    k: usize,
+) -> Vec<GraphPathResult> {
     let scope = GraphScope {
         include_ghosts: false,
         include_tags: false,
@@ -157,7 +201,15 @@ pub fn find_paths(
         ],
         ..GraphScope::default()
     };
-    let payload = build_graph(store, &scope)?;
+    let all_ids: HashSet<i64> = snapshot.notes.iter().map(|n| n.id).collect();
+    let payload = assemble_graph(
+        &snapshot.notes,
+        &snapshot.links,
+        &snapshot.relations,
+        &scope,
+        &all_ids,
+        Instant::now(),
+    );
     let from_id = payload
         .nodes
         .iter()
@@ -169,9 +221,9 @@ pub fn find_paths(
         .find(|n| n.rel_path.as_deref() == Some(to_rel))
         .map(|n| n.id.clone());
     let (Some(fid), Some(tid)) = (from_id, to_id) else {
-        return Ok(Vec::new());
+        return Vec::new();
     };
-    Ok(paths::find_top_paths(
+    paths::find_top_paths(
         &payload.nodes,
         &payload.edges,
         &fid,
@@ -179,7 +231,7 @@ pub fn find_paths(
         directed,
         max_depth,
         k,
-    ))
+    )
 }
 
 pub fn suggest_for_note(
@@ -187,19 +239,31 @@ pub fn suggest_for_note(
     rel_path: &str,
     limit: usize,
 ) -> CoreResult<GraphSuggestionsBundle> {
-    let notes = store.load_graph_notes()?;
-    let links = store.load_graph_links()?;
-    let relations = store.load_graph_relations()?;
-    Ok(suggest::compute_suggestions(
-        &notes, &links, &relations, rel_path, limit,
-    ))
+    let snap = GraphSnapshot::load(store)?;
+    Ok(suggest_for_note_from_snapshot(&snap, rel_path, limit))
+}
+
+pub fn suggest_for_note_from_snapshot(
+    snapshot: &GraphSnapshot,
+    rel_path: &str,
+    limit: usize,
+) -> GraphSuggestionsBundle {
+    suggest::compute_suggestions(
+        &snapshot.notes,
+        &snapshot.links,
+        &snapshot.relations,
+        rel_path,
+        limit,
+    )
 }
 
 pub fn compute_health_report(store: &IndexStore) -> CoreResult<GraphHealthReport> {
-    let notes = store.load_graph_notes()?;
-    let links = store.load_graph_links()?;
-    let relations = store.load_graph_relations()?;
-    Ok(health::compute_health(&notes, &links, &relations))
+    let snap = GraphSnapshot::load(store)?;
+    Ok(compute_health_report_from_snapshot(&snap))
+}
+
+pub fn compute_health_report_from_snapshot(snapshot: &GraphSnapshot) -> GraphHealthReport {
+    health::compute_health(&snapshot.notes, &snapshot.links, &snapshot.relations)
 }
 
 fn resolve_scope_note_ids(
@@ -925,5 +989,46 @@ mod tests {
 
         let paths = find_paths(&store, "c0/Note0000.md", "c0/Note0003.md", true, 5, 3).unwrap();
         assert!(!paths.is_empty());
+    }
+
+    #[test]
+    fn snapshot_cache_matches_uncached_and_invalidates_on_mutation() {
+        let (_r, _c, vault, mut store) = make_vault(&[
+            ("A.md", "# A\n\n[[B]]\n"),
+            ("B.md", "# B\n\n[[C]]\n"),
+            ("C.md", "# C\n"),
+        ]);
+        let snap1 = GraphSnapshot::load(&store).unwrap();
+        let gen1 = snap1.generation;
+        assert_eq!(
+            build_graph_from_snapshot(&store, &snap1, &GraphScope::default())
+                .unwrap()
+                .stats
+                .edge_count,
+            build_graph(&store, &GraphScope::default())
+                .unwrap()
+                .stats
+                .edge_count
+        );
+        assert_eq!(
+            compute_health_report_from_snapshot(&snap1).orphans.len(),
+            compute_health_report(&store).unwrap().orphans.len()
+        );
+        assert_eq!(
+            find_paths_from_snapshot(&snap1, "A.md", "C.md", true, 5, 3).len(),
+            find_paths(&store, "A.md", "C.md", true, 5, 3)
+                .unwrap()
+                .len()
+        );
+
+        let rp = RelPath::parse("D.md").unwrap();
+        vault
+            .write_text_atomic(&rp, "# D\n\n孤岛笔记\n", None)
+            .unwrap();
+        store.upsert_single_file(&vault, &rp).unwrap();
+        assert_ne!(store.generation(), gen1);
+        let snap2 = GraphSnapshot::load(&store).unwrap();
+        let health2 = compute_health_report_from_snapshot(&snap2);
+        assert!(health2.orphans.iter().any(|o| o.rel_path == "D.md"));
     }
 }

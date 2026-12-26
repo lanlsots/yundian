@@ -581,4 +581,13 @@ fn dropped_paths_classifies_authorizes_and_filters() {
     assert_eq!(mixed.ignored_count, 1);
     let doc = svc.standalone_read(&mixed.opened_files[0]).unwrap();
     assert_eq!(doc.content, "# Dragged\n");
+
+    // Dropped image imports safely into Vault assets/.
+    let img = cdir.path().join("shot.png");
+    fs::write(&img, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).unwrap();
+    let img_res = svc.ingest_dropped_paths(std::slice::from_ref(&img));
+    assert_eq!(img_res.image_rel_paths.len(), 1);
+    assert!(img_res.image_rel_paths[0].starts_with("assets/img-"));
+    assert!(vdir.path().join(&img_res.image_rel_paths[0]).is_file());
+    assert_eq!(img_res.ignored_count, 0);
 }

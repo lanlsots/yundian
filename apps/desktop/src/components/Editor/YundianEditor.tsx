@@ -7,7 +7,7 @@ import { highlightSelectionMatches, openSearchPanel, search, searchKeymap } from
 import { EditorView, keymap } from '@codemirror/view';
 import { AlertTriangle, RotateCcw, Upload } from 'lucide-react';
 import { t } from '../../i18n';
-import { api } from '../../lib/ipc';
+import { api, onVaultEvent } from '../../lib/ipc';
 import { listTemplateFiles, renderTemplateVariables } from '../../store/templates';
 import { useAppStore } from '../../store/useAppStore';
 import { renderEmbeddedDatabase } from '../Database/EmbeddedDatabase';
@@ -396,6 +396,44 @@ export function YundianEditor({ onRequestNewDb }: YundianEditorProps) {
     ro.observe(el);
     return () => ro.disconnect();
   }, [activeNote?.relPath]);
+
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void onVaultEvent('external-image://insert', (payload) => {
+      if (disposed || !Array.isArray(payload)) return;
+      const view = viewRef.current;
+      const state = useAppStore.getState();
+      if (!view || !state.activeNote || state.activeNote.standalone || state.editorMode === 'reading') {
+        return;
+      }
+      const inserts = payload
+        .filter((p): p is string => typeof p === 'string' && p.length > 0)
+        .map((rel) => `![[${rel}]]`)
+        .join('\n');
+      if (!inserts) return;
+      const pos = view.state.selection.main.head;
+      view.dispatch({
+        changes: { from: pos, to: pos, insert: `\n${inserts}\n` },
+        selection: { anchor: pos + inserts.length + 2 },
+      });
+      pushToast(
+        'success',
+        state.settings.language === 'zh-CN'
+          ? `已导入 ${payload.length} 张图片至 assets/`
+          : `Imported ${payload.length} image(s) to assets/`,
+      );
+    })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [pushToast]);
 
   useEffect(() => {
     return () => {

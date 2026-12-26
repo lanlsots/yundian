@@ -49,13 +49,17 @@ pub fn run() {
                         let _ = window.emit("drag-drop://state", false);
                         let st = window.state::<AppState>();
                         let res = st.service.ingest_dropped_paths(paths);
+                        let had_images = !res.image_rel_paths.is_empty();
+                        if had_images {
+                            let _ = window.emit("external-image://insert", &res.image_rel_paths);
+                        }
                         if !res.opened_files.is_empty() {
                             for file_path in res.opened_files {
                                 let _ = window.emit("external-file://open", file_path);
                             }
                         } else if let Some(vault_dir) = res.vault_dir {
                             let _ = window.emit("external-folder://open", vault_dir);
-                        } else if res.ignored_count > 0 {
+                        } else if !had_images && res.ignored_count > 0 {
                             let _ = window.emit("drag-drop://unsupported", res.ignored_count);
                         }
                     }
@@ -84,6 +88,7 @@ pub fn run() {
             commands::standalone_read,
             commands::standalone_save,
             commands::dialog_pick_markdown_file,
+            commands::dialog_save_html,
             commands::file_assoc_status,
             commands::file_assoc_register,
             commands::asset_save_clipboard,

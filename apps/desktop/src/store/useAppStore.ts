@@ -81,6 +81,9 @@ interface AppState {
   activeNote: ActiveNoteState | null;
   sidebarOpen: boolean;
   inspectorOpen: boolean;
+  sidebarWidth: number;
+  inspectorWidth: number;
+  shortcutsOpen: boolean;
   inspectorTab: 'backlinks' | 'outline' | 'props' | 'graph';
   outlineSide: 'left' | 'right';
   fileIconSet: 'classic' | 'duotone' | 'paper' | 'neon' | 'mono';
@@ -144,6 +147,9 @@ interface AppState {
 
   setSidebarOpen: (open: boolean) => void;
   setInspectorOpen: (open: boolean) => void;
+  setSidebarWidth: (width: number) => void;
+  setInspectorWidth: (width: number) => void;
+  setShortcutsOpen: (open: boolean) => void;
   setInspectorTab: (tab: AppState['inspectorTab']) => void;
   setOutlineSide: (side: 'left' | 'right') => void;
   setFileIconSet: (setId: AppState['fileIconSet']) => void;
@@ -228,6 +234,17 @@ function readStoredIconSet(): AppState['fileIconSet'] {
   }
 }
 
+function readStoredPanelWidth(key: string, fallback: number, min: number, max: number): number {
+  if (typeof window === 'undefined') return fallback;
+  try {
+    const raw = Number(window.localStorage.getItem(key));
+    if (!Number.isFinite(raw) || raw <= 0) return fallback;
+    return Math.min(max, Math.max(min, Math.round(raw)));
+  } catch {
+    return fallback;
+  }
+}
+
 export const useAppStore = create<AppState>((set, get) => ({
   booted: false,
   openingVault: false,
@@ -243,6 +260,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   activeNote: null,
   sidebarOpen: true,
   inspectorOpen: true,
+  sidebarWidth: readStoredPanelWidth('yundian.sidebarWidth', 264, 190, 420),
+  inspectorWidth: readStoredPanelWidth('yundian.inspectorWidth', 288, 240, 480),
+  shortcutsOpen: false,
   inspectorTab: 'backlinks',
   outlineSide: readStoredOutlineSide(),
   fileIconSet: readStoredIconSet(),
@@ -348,8 +368,8 @@ export const useAppStore = create<AppState>((set, get) => ({
           get().pushToast(
             'info',
             get().settings.language === 'zh-CN'
-              ? '仅支持拖入 .md / .markdown 文件或文件夹'
-              : 'Only .md / .markdown files or folders are supported',
+              ? '仅支持拖入 .md / .markdown、图片或知识库文件夹'
+              : 'Only .md / .markdown files, images, or folders are supported',
           );
         });
       })();
@@ -1119,6 +1139,25 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ inspectorOpen: open });
     persistSession(get);
   },
+  setSidebarWidth: (width) => {
+    const clamped = Math.min(420, Math.max(190, Math.round(width)));
+    try {
+      window.localStorage.setItem('yundian.sidebarWidth', String(clamped));
+    } catch {
+      // Ignore storage errors.
+    }
+    set({ sidebarWidth: clamped });
+  },
+  setInspectorWidth: (width) => {
+    const clamped = Math.min(480, Math.max(240, Math.round(width)));
+    try {
+      window.localStorage.setItem('yundian.inspectorWidth', String(clamped));
+    } catch {
+      // Ignore storage errors.
+    }
+    set({ inspectorWidth: clamped });
+  },
+  setShortcutsOpen: (open) => set({ shortcutsOpen: open }),
   setInspectorTab: (tab) => set({ inspectorTab: tab }),
   setOutlineSide: (side) => {
     try {

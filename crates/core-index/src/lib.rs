@@ -52,6 +52,7 @@ pub struct RawGraphRelation {
 
 pub struct IndexStore {
     conn: Connection,
+    generation: u64,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -69,20 +70,35 @@ impl IndexStore {
             std::fs::create_dir_all(parent)?;
         }
         let conn = Connection::open(db_path).map_err(db_err)?;
-        let mut store = Self { conn };
+        let mut store = Self {
+            conn,
+            generation: 1,
+        };
         store.configure_and_migrate()?;
         Ok(store)
     }
 
     pub fn open_in_memory() -> CoreResult<Self> {
         let conn = Connection::open_in_memory().map_err(db_err)?;
-        let mut store = Self { conn };
+        let mut store = Self {
+            conn,
+            generation: 1,
+        };
         store.configure_and_migrate()?;
         Ok(store)
     }
 
     pub fn conn(&self) -> &Connection {
         &self.conn
+    }
+
+    /// Monotonic counter incremented whenever index contents mutate.
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    fn bump_generation(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
     }
 
     fn configure_and_migrate(&mut self) -> CoreResult<()> {
@@ -304,6 +320,8 @@ impl IndexStore {
 
         if stats.notes_indexed > 0 || stats.notes_removed > 0 {
             stats.links_resolved = self.resolve_all_links()?;
+        } else if stats.dbs_indexed > 0 || stats.dbs_removed > 0 {
+            self.bump_generation();
         }
         Ok(stats)
     }
@@ -316,6 +334,7 @@ impl IndexStore {
                  DELETE FROM databases;",
             )
             .map_err(db_err)?;
+        self.bump_generation();
         self.sync_vault(vault)
     }
 
@@ -338,6 +357,7 @@ impl IndexStore {
             self.resolve_all_links()?;
         } else if rel.is_database() {
             self.upsert_database(rel, &text, mtime_ms, &sha)?;
+            self.bump_generation();
         }
         Ok(())
     }
@@ -353,6 +373,7 @@ impl IndexStore {
                     params![rel.as_str()],
                 )
                 .map_err(db_err)?;
+            self.bump_generation();
         }
         Ok(())
     }
@@ -776,6 +797,7 @@ impl IndexStore {
             }
         }
         tx.commit().map_err(db_err)?;
+        self.bump_generation();
         Ok(resolved)
     }
 

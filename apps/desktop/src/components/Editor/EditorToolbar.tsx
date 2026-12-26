@@ -13,8 +13,10 @@ import {
   Columns2,
   Columns3,
   Database,
+  Download,
   ExternalLink,
   Eye,
+  FileCode2,
   GanttChart,
   GitBranch,
   Hash,
@@ -37,6 +39,7 @@ import {
   Network,
   PieChart,
   Plus,
+  Printer,
   Quote,
   Redo2,
   Search,
@@ -46,8 +49,11 @@ import {
   Table,
   Undo2,
   Workflow,
+  Copy,
 } from 'lucide-react';
 import { type Lang, t } from '../../i18n';
+import { buildNoteExportHtml, sanitizeFileStem } from '../../lib/exportNote';
+import { api, hasBackend } from '../../lib/ipc';
 import { useAppStore } from '../../store/useAppStore';
 import {
   type ActiveFormats,
@@ -118,6 +124,7 @@ export function EditorToolbar({
   const setEditorMode = useAppStore((s) => s.setEditorMode);
   const zenMode = useAppStore((s) => s.zenMode);
   const toggleZenMode = useAppStore((s) => s.toggleZenMode);
+  const pushToast = useAppStore((s) => s.pushToast);
   const [visible, setVisible] = useState<boolean>(() => {
     try {
       return window.localStorage.getItem(TOOLBAR_STORAGE_KEY) !== 'false';
@@ -126,7 +133,9 @@ export function EditorToolbar({
     }
   });
   const [menuOpen, setMenuOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const exportRef = useRef<HTMLDivElement | null>(null);
 
   const setToolbarVisible = (next: boolean) => {
     setVisible(next);
@@ -139,14 +148,20 @@ export function EditorToolbar({
   };
 
   useEffect(() => {
-    if (!menuOpen) return;
+    if (!menuOpen && !exportOpen) return;
     const onPointerDown = (e: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         setMenuOpen(false);
       }
+      if (exportRef.current && !exportRef.current.contains(e.target as Node)) {
+        setExportOpen(false);
+      }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMenuOpen(false);
+      if (e.key === 'Escape') {
+        setMenuOpen(false);
+        setExportOpen(false);
+      }
     };
     window.addEventListener('mousedown', onPointerDown);
     window.addEventListener('keydown', onKeyDown);
@@ -154,7 +169,44 @@ export function EditorToolbar({
       window.removeEventListener('mousedown', onPointerDown);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [menuOpen]);
+  }, [menuOpen, exportOpen]);
+
+  const handleExportHtml = async () => {
+    setExportOpen(false);
+    const note = useAppStore.getState().activeNote;
+    if (!note) return;
+    const html = buildNoteExportHtml(note.title, note.content);
+    const fileName = `${sanitizeFileStem(note.title)}.html`;
+    try {
+      if (hasBackend()) {
+        const dest = await api.dialogSaveHtml(fileName, html);
+        if (dest) pushToast('success', `${t(lang, 'exportedHtml')}: ${dest}`);
+      } else {
+        const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = fileName;
+        a.click();
+        URL.revokeObjectURL(url);
+        pushToast('success', t(lang, 'exportedHtml'));
+      }
+    } catch (e) {
+      pushToast('error', String(e));
+    }
+  };
+
+  const handleCopyMarkdown = async () => {
+    setExportOpen(false);
+    const note = useAppStore.getState().activeNote;
+    if (!note) return;
+    try {
+      await navigator.clipboard.writeText(note.content);
+      pushToast('success', t(lang, 'copiedMarkdown'));
+    } catch {
+      pushToast('error', lang === 'zh-CN' ? '复制失败' : 'Copy failed');
+    }
+  };
 
   const withView = (fn: (view: EditorView) => void) => {
     const view = getView();
@@ -197,6 +249,43 @@ export function EditorToolbar({
             <span>{m.label}</span>
           </button>
         ))}
+      </div>
+      <div className="relative" ref={exportRef}>
+        <ToolbarButton
+          testId="tb-export"
+          icon={<Download size={13.5} />}
+          label={t(lang, 'exportLabel')}
+          hint={t(lang, 'exportLabel')}
+          active={exportOpen}
+          onClick={() => setExportOpen((prev) => !prev)}
+        />
+        {exportOpen && (
+          <div className="yd-tb-popover" style={{ right: 0, minWidth: 176 }} role="menu">
+            <div className="yd-tb-popover-group">
+              <MenuRow
+                icon={<FileCode2 size={13} />}
+                title={t(lang, 'exportHtml')}
+                meta=".html"
+                onClick={() => void handleExportHtml()}
+              />
+              <MenuRow
+                icon={<Printer size={13} />}
+                title={t(lang, 'exportPrintPdf')}
+                meta="PDF"
+                onClick={() => {
+                  setExportOpen(false);
+                  window.print();
+                }}
+              />
+              <MenuRow
+                icon={<Copy size={13} />}
+                title={t(lang, 'copyMarkdown')}
+                meta=".md"
+                onClick={() => void handleCopyMarkdown()}
+              />
+            </div>
+          </div>
+        )}
       </div>
       <ToolbarButton
         testId="editor-zen-btn"
