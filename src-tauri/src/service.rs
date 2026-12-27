@@ -23,7 +23,8 @@ use core_query::{
 };
 use core_search::{SearchEngine, SqliteFts5Search};
 use core_vault::{
-    CallbackWatcher, VaultEvent, VaultManager, VaultWatcher, blake3_hex, patch_rename_wikilink,
+    CallbackWatcher, ImportKind, ImportPreview, ImportResult, VaultEvent, VaultManager,
+    VaultWatcher, blake3_hex, execute_import, patch_rename_wikilink, preview_import,
 };
 use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
@@ -1186,6 +1187,27 @@ impl AppService {
         Ok(query_file_assoc_status())
     }
 
+    pub fn import_preview(&self, source_path: &str, kind: ImportKind) -> ApiResult<ImportPreview> {
+        let p = PathBuf::from(source_path.trim());
+        preview_import(&p, kind).map_err(ApiError::from_core)
+    }
+
+    pub fn import_execute(
+        &self,
+        source_path: &str,
+        kind: ImportKind,
+        target_name: Option<&str>,
+    ) -> ApiResult<ImportResult> {
+        let mut guard = self.vault.lock().unwrap_or_else(|e| e.into_inner());
+        let v = guard.as_mut().ok_or_else(no_vault_err)?;
+        let p = PathBuf::from(source_path.trim());
+        let res = execute_import(&v.manager, &p, kind, target_name).map_err(ApiError::from_core)?;
+        v.store
+            .rebuild_all(&v.manager)
+            .map_err(ApiError::from_core)?;
+        Ok(res)
+    }
+
     pub fn save_clipboard_image(&self, base64_data: &str, ext: &str) -> ApiResult<String> {
         let guard = self.vault.lock().unwrap_or_else(|e| e.into_inner());
         let v = guard.as_ref().ok_or_else(no_vault_err)?;
@@ -1349,6 +1371,7 @@ impl AppService {
                         color: Some("green".into()),
                     },
                 ],
+                formula: None,
             },
         );
         props.insert(
@@ -1357,6 +1380,7 @@ impl AppService {
                 prop_type: PropertyType::Number,
                 label: Some("优先级".into()),
                 options: Vec::new(),
+                formula: None,
             },
         );
         props.insert(
@@ -1365,6 +1389,7 @@ impl AppService {
                 prop_type: PropertyType::Date,
                 label: Some("截止日期".into()),
                 options: Vec::new(),
+                formula: None,
             },
         );
         props.insert(
@@ -1373,6 +1398,7 @@ impl AppService {
                 prop_type: PropertyType::MultiSelect,
                 label: Some("标签".into()),
                 options: Vec::new(),
+                formula: None,
             },
         );
         props.insert(
@@ -1381,6 +1407,7 @@ impl AppService {
                 prop_type: PropertyType::Checkbox,
                 label: Some("完成".into()),
                 options: Vec::new(),
+                formula: None,
             },
         );
         props.insert(
@@ -1389,6 +1416,7 @@ impl AppService {
                 prop_type: PropertyType::Relation,
                 label: Some("关联文档".into()),
                 options: Vec::new(),
+                formula: None,
             },
         );
         props.insert(
@@ -1397,6 +1425,7 @@ impl AppService {
                 prop_type: PropertyType::Url,
                 label: Some("链接".into()),
                 options: Vec::new(),
+                formula: None,
             },
         );
 

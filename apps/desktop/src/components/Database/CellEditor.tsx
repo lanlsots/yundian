@@ -46,6 +46,27 @@ export function CellEditor({
   const [draft, setDraft] = useState('');
   const [relCandidates, setRelCandidates] = useState<WikilinkCandidate[]>([]);
 
+  if (schema.type === 'formula') {
+    let text = '—';
+    if (value.type === 'number') {
+      text = Number.isInteger(value.value) ? String(value.value) : value.value.toFixed(2).replace(/\.?0+$/, '');
+    } else if (value.type === 'bool') {
+      text = value.value ? '✓' : '✗';
+    } else if (value.type === 'text' && value.value.trim()) {
+      text = value.value;
+    }
+    return (
+      <span
+        data-testid="formula-cell-value"
+        title={schema.formula ?? ''}
+        className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11.5px] font-mono bg-[var(--bg-subtle)] text-[var(--text-secondary)] border border-[var(--border-subtle)] max-w-full truncate"
+      >
+        <span className="text-[9.5px] text-[var(--accent)] opacity-80">fx</span>
+        <span className="truncate">{text}</span>
+      </span>
+    );
+  }
+
   if (schema.type === 'checkbox') {
     const checked = value.type === 'bool' ? value.value : false;
     return (

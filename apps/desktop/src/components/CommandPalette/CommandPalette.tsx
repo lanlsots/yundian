@@ -23,6 +23,7 @@ import {
   Settings,
   Tag,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import { t } from '../../i18n';
 import { buildNoteExportHtml, sanitizeFileStem } from '../../lib/exportNote';
@@ -87,6 +88,7 @@ export function CommandPalette({ onNewNote, onNewDb }: CommandPaletteProps) {
   const setSettingsOpen = useAppStore((s) => s.setSettingsOpen);
   const setShortcutsOpen = useAppStore((s) => s.setShortcutsOpen);
   const setTrashModalOpen = useAppStore((s) => s.setTrashModalOpen);
+  const setImportModalOpen = useAppStore((s) => s.setImportModalOpen);
   const pushToast = useAppStore((s) => s.pushToast);
   const openGraphTab = useAppStore((s) => s.openGraphTab);
   const openWorkbenchTab = useAppStore((s) => s.openWorkbenchTab);
@@ -145,6 +147,7 @@ export function CommandPalette({ onNewNote, onNewDb }: CommandPaletteProps) {
       { id: 'mode', label: `${lang === 'zh-CN' ? '命令：切换编辑模式（实时 / 源码 / 阅读）' : 'Command: Cycle Editor Mode'} (Ctrl+Shift+M)`, keywords: 'mode source reading live 模式 源码 阅读 实时', icon: Code2, run: () => cycleEditorMode() },
       { id: 'zen', label: `${lang === 'zh-CN' ? '命令：切换专注写作模式' : 'Command: Toggle Focus Mode'} (Ctrl+\\)`, keywords: 'zen focus 专注', icon: Maximize2, run: () => toggleZenMode() },
       { id: 'trash', label: lang === 'zh-CN' ? '命令：打开回收站' : 'Command: Open Trash', keywords: 'trash delete restore 回收站 恢复', icon: Trash2, run: () => setTrashModalOpen(true) },
+      { id: 'import', label: t(lang, 'cmdImport'), keywords: 'import obsidian notion csv migrate 导入 迁移', icon: Upload, run: () => setImportModalOpen(true) },
       { id: 'export-html', label: t(lang, 'exportHtml'), keywords: 'export html save 导出', icon: Download, run: () => {
         const note = useAppStore.getState().activeNote;
         if (!note) return;
@@ -183,6 +186,7 @@ export function CommandPalette({ onNewNote, onNewDb }: CommandPaletteProps) {
       cycleEditorMode,
       toggleZenMode,
       setTrashModalOpen,
+      setImportModalOpen,
       setShortcutsOpen,
       pushToast,
       navBack,

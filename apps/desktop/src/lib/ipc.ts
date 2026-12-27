@@ -16,6 +16,9 @@ import type {
   GraphSuggestionsBundle,
   GraphViewPreset,
   HeadingRef,
+  ImportKind,
+  ImportPreview,
+  ImportResult,
   NoteDocument,
   NoteSaveResult,
   PropertyValue,
@@ -208,6 +211,15 @@ export const api = {
   fileAssocStatus: () => call<FileAssocStatusDto>('file_assoc_status'),
   fileAssocRegister: (openSettings = true) =>
     call<FileAssocStatusDto>('file_assoc_register', { openSettings }),
+  importPreview: (sourcePath: string, kind: ImportKind) =>
+    call<ImportPreview>('import_preview', { sourcePath, kind }),
+  importExecute: (sourcePath: string, kind: ImportKind, targetName?: string | null) =>
+    call<ImportResult>('import_execute', {
+      sourcePath,
+      kind,
+      targetName: targetName ?? null,
+    }),
+  dialogPickImportFile: () => call<string | null>('dialog_pick_import_file'),
   revealInExplorer: (relPath?: string | null) =>
     call<void>('shell_reveal_in_explorer', { relPath: relPath ?? null }),
   openUrl: (url: string) => call<void>('shell_open_url', { url }),

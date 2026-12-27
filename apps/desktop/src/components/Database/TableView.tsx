@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import {
   flexRender,
   getCoreRowModel,
@@ -6,13 +6,21 @@ import {
   type ColumnDef,
 } from '@tanstack/react-table';
 import { ArrowDown, ArrowUp, FileText, Plus, Trash2 } from 'lucide-react';
-import type { DatabaseRow, DatabaseSpec, PropertyValue, SortSpec, ViewSpec } from '../../lib/types';
+import type { AggregationSummary, DatabaseRow, DatabaseSpec, PropertyValue, SortSpec, ViewSpec } from '../../lib/types';
 import { CellEditor } from './CellEditor';
+
+type AggMode = 'count' | 'non_empty' | 'sum' | 'avg' | 'min' | 'max' | 'checked_pct';
+
+function formatAggNumber(n: number): string {
+  if (Number.isInteger(n)) return String(n);
+  return n.toFixed(2).replace(/\.?0+$/, '');
+}
 
 interface TableViewProps {
   spec: DatabaseSpec;
   view: ViewSpec;
   rows: DatabaseRow[];
+  aggregations?: Record<string, AggregationSummary>;
   compact?: boolean;
   onUpdateCell: (row: DatabaseRow, field: string, value: PropertyValue) => void;
   onOpenNote: (relPath: string) => void;
@@ -26,6 +34,7 @@ export function TableView({
   spec,
   view,
   rows,
+  aggregations,
   compact = false,
   onUpdateCell,
   onOpenNote,
@@ -34,6 +43,7 @@ export function TableView({
   onDeleteRow,
   onOpenSchema,
 }: TableViewProps) {
+  const [aggModes, setAggModes] = useState<Record<string, AggMode>>({});
   const orderedCols = useMemo(() => {
     const base =
       view.columns.length > 0
@@ -82,7 +92,9 @@ export function TableView({
           ? 64
           : schema.type === 'number'
             ? 84
-            : schema.type === 'select'
+            : schema.type === 'formula'
+              ? 108
+              : schema.type === 'select'
               ? 104
               : schema.type === 'date'
                 ? 128
@@ -221,6 +233,73 @@ export function TableView({
             ))
           )}
         </tbody>
+        {!compact && rows.length > 0 && (
+          <tfoot>
+            <tr
+              data-testid="table-agg-footer"
+              className="border-t border-[var(--border-subtle)] bg-[var(--bg-sidebar)] text-[11px] font-mono text-[var(--text-muted)]"
+            >
+              {orderedCols.map((colKey) => {
+                const summary = aggregations?.[colKey];
+                const schema = spec.properties[colKey];
+                const modes: AggMode[] = ['count', 'non_empty'];
+                if (summary?.sum !== null && summary?.sum !== undefined) {
+                  modes.push('sum', 'avg', 'min', 'max');
+                }
+                if (summary?.checked_pct !== null && summary?.checked_pct !== undefined) {
+                  modes.push('checked_pct');
+                }
+                const defaultMode: AggMode =
+                  colKey === 'title'
+                    ? 'count'
+                    : summary?.sum !== null && summary?.sum !== undefined
+                      ? 'sum'
+                      : summary?.checked_pct !== null && summary?.checked_pct !== undefined
+                        ? 'checked_pct'
+                        : 'non_empty';
+                const mode = modes.includes(aggModes[colKey]) ? aggModes[colKey] : defaultMode;
+                let label = `计数 ${rows.length}`;
+                if (summary) {
+                  if (mode === 'count') label = `计数 ${summary.count}`;
+                  else if (mode === 'non_empty') label = `非空 ${summary.non_empty}`;
+                  else if (mode === 'sum' && summary.sum != null) label = `求和 ${formatAggNumber(summary.sum)}`;
+                  else if (mode === 'avg' && summary.avg != null) label = `均值 ${formatAggNumber(summary.avg)}`;
+                  else if (mode === 'min' && summary.min != null) label = `最小 ${formatAggNumber(summary.min)}`;
+                  else if (mode === 'max' && summary.max != null) label = `最大 ${formatAggNumber(summary.max)}`;
+                  else if (mode === 'checked_pct' && summary.checked_pct != null)
+                    label = `完成 ${Math.round(summary.checked_pct)}%`;
+                }
+                const cycle = () => {
+                  if (modes.length <= 1) return;
+                  const idx = modes.indexOf(mode);
+                  const next = modes[(idx + 1) % modes.length];
+                  setAggModes((prev) => ({ ...prev, [colKey]: next }));
+                };
+                return (
+                  <td
+                    key={colKey}
+                    className={`px-3 py-1.5 border-r border-[var(--border-subtle)] last:border-r-0 ${
+                      schema?.type === 'checkbox' ? 'text-center' : ''
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      data-testid={`agg-cell-${colKey}`}
+                      onClick={cycle}
+                      title={modes.length > 1 ? '点击切换统计维度' : undefined}
+                      className={`truncate max-w-full ${
+                        modes.length > 1 ? 'hover:text-[var(--accent)] cursor-pointer' : 'cursor-default'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  </td>
+                );
+              })}
+              {onOpenSchema && <td className="w-9 border-l border-[var(--border-subtle)]" />}
+            </tr>
+          </tfoot>
+        )}
       </table>
     </div>
   );

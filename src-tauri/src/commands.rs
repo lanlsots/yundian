@@ -6,7 +6,9 @@ use core_model::{
     GraphPathResult, GraphPayload, GraphScope, GraphSuggestionsBundle, GraphViewPreset, HeadingRef,
     PropertyValue, SearchHit, SearchQuery, Span, TagCount, VaultWritingStatsDto, WikilinkCandidate,
 };
-use core_vault::{CallbackWatcher, VaultEvent, VaultWatcher};
+use core_vault::{
+    CallbackWatcher, ImportKind, ImportPreview, ImportResult, VaultEvent, VaultWatcher,
+};
 use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
@@ -534,6 +536,40 @@ pub fn file_assoc_register(
             .open_url("ms-settings:defaultapps", None::<&str>);
     }
     Ok(status)
+}
+
+#[tauri::command]
+pub fn import_preview(
+    source_path: String,
+    kind: ImportKind,
+    state: State<'_, AppState>,
+) -> ApiResult<ImportPreview> {
+    state.service.import_preview(&source_path, kind)
+}
+
+#[tauri::command]
+pub fn import_execute(
+    source_path: String,
+    kind: ImportKind,
+    target_name: Option<String>,
+    state: State<'_, AppState>,
+) -> ApiResult<ImportResult> {
+    state
+        .service
+        .import_execute(&source_path, kind, target_name.as_deref())
+}
+
+#[tauri::command]
+pub async fn dialog_pick_import_file(app: AppHandle) -> ApiResult<Option<String>> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.dialog()
+        .file()
+        .add_filter("CSV", &["csv"])
+        .pick_file(move |file| {
+            let _ = tx.send(file.map(|p| p.to_string()));
+        });
+    rx.recv()
+        .map_err(|e| ApiError::simple("dialog", e.to_string()))
 }
 
 #[tauri::command]

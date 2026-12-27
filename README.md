@@ -298,6 +298,14 @@ npm --prefix apps/desktop test
 
 ## 变更日志（Changelog）
 
+### v0.4.0（2026-12-27）
+
+#### 新增
+- **Obsidian / Notion 只读导入向导**：支持导入 Obsidian Vault、Notion 导出目录（自动剥离 32 位 Hex ID 后缀）与 Notion CSV 数据库（RFC 4180 解析，转为 `.ydbase.yaml` 与每行独立 `.md` 笔记，使用 `serde_yaml_ng` 安全序列化）；全程只读源目录、跳过 `.obsidian`/`.trash`/`.git`/`node_modules`、路径穿越防护并统一导入至 `Imported/<name>/`（附冲突重命名后缀与 25 MB 附件上限）。
+- **数据库 Formula 计算字段与列底部聚合**：`core-query` 新增零 `eval` 递归下降公式求值器（支持 `{field}`、四则运算、比较、`if/round/abs/min/max/len`、深度限制 32 与除零安全回退 `Null`），拒绝直接编辑公式列；表格视图底部新增可点击切换统计维度的聚合行（计数 / 非空 / 求和 / 均值 / 最小 / 最大 / 完成率）。
+- **混合检索 Reranker**：`core-search` 在 FTS5 与 `LIKE` 回退路径均加入纯 Rust 标题/路径加权与 CJK bigram 匹配重排。
+- **真实二进制端到端脚本**：新增 `scripts/e2e_real_vault.ps1`，在临时 Vault 上对 `yundian-cli.exe` 子命令与实时 `stdio` MCP JSON-RPC 2.0（含路径穿越拦截）执行真实端到端回归。
+
 ### v0.3.0（2026-12-27）
 
 #### 新增
@@ -338,10 +346,11 @@ npm --prefix apps/desktop test
 - [x] P2 体验打磨：图谱内存快照缓存、可拖拽面板宽度、外部图片拖入、HTML/PDF/MD 导出、快捷键速查面板、手动检查更新
 - [x] M3 核心能力：本地 TF-IDF 语义检索/相似边、图谱时间演化回放与 SVG/PNG 导出、数据库画廊与日历视图、`yundian-cli` 与本地 `stdio` MCP Server、递归进化健康评分闭环
 - [x] 小细节补齐：侧栏按修改时间排序、命令面板匹配 `#heading` 标题跳转
+- [x] 导入与公式计算：Obsidian / Notion 只读导入向导、`Formula` 计算字段与数据库底部聚合、混合检索 Reranker、真实二进制 CLI+MCP 端到端测试
 - [ ] 可插拔重型向量/分词后端：`tantivy-jieba` + `sqlite-vec`（当前已有零依赖 TF-IDF 离线语义引擎）
-- [ ] 远期生态：Obsidian/Notion 导入向导、`Rollup`/`Formula` 计算字段、`Loro + Iroh` 同步与插件系统
+- [ ] 远期生态：`Rollup`、`Loro + Iroh` 同步与插件系统
 
-> 当前版本 **v0.3.0**，欢迎提交 Issue 与 PR。
+> 当前版本 **v0.4.0**，欢迎提交 Issue 与 PR。
 
 ## 参与贡献
 

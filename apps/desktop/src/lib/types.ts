@@ -8,7 +8,8 @@ export type PropertyType =
   | 'checkbox'
   | 'date'
   | 'url'
-  | 'relation';
+  | 'relation'
+  | 'formula';
 
 export type PropertyValue =
   | { type: 'null' }
@@ -140,6 +141,7 @@ export interface PropertySchema {
   type: PropertyType;
   label?: string | null;
   options: SelectOption[];
+  formula?: string | null;
 }
 
 export interface SortSpec {
@@ -218,6 +220,17 @@ export interface KanbanColumn {
   rows: DatabaseRow[];
 }
 
+export interface AggregationSummary {
+  count: number;
+  non_empty: number;
+  sum?: number | null;
+  avg?: number | null;
+  min?: number | null;
+  max?: number | null;
+  checked_count: number;
+  checked_pct?: number | null;
+}
+
 export interface DatabaseViewResult {
   db_rel_path: string;
   spec: DatabaseSpec;
@@ -225,6 +238,7 @@ export interface DatabaseViewResult {
   total_rows: number;
   rows: DatabaseRow[];
   kanban_columns: KanbanColumn[];
+  aggregations?: Record<string, AggregationSummary>;
   diagnostics: Diagnostic[];
 }
 
@@ -529,6 +543,27 @@ export interface FileAssocStatusDto {
   is_default_md: boolean;
   current_prog_id: string | null;
   exe_path: string;
+}
+
+export type ImportKind = 'obsidian_vault' | 'notion_folder' | 'notion_csv';
+
+export interface ImportPreview {
+  kind: ImportKind;
+  source_name: string;
+  notes_count: number;
+  attachments_count: number;
+  databases_count: number;
+  skipped_count: number;
+  warnings: string[];
+}
+
+export interface ImportResult {
+  target_folder: string;
+  notes_imported: number;
+  attachments_imported: number;
+  databases_created: number;
+  skipped_count: number;
+  warnings: string[];
 }
 
 export function isApiError(e: unknown): e is ApiError {

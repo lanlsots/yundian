@@ -94,6 +94,7 @@ interface AppState {
   dailyNotesFolder: string;
   templatesFolder: string;
   trashModalOpen: boolean;
+  importModalOpen: boolean;
   recentNotePaths: string[];
   expandedFolders: Record<string, boolean>;
   secondaryTabId: string | null;
@@ -163,6 +164,7 @@ interface AppState {
   setDailyNotesFolder: (folder: string) => void;
   setTemplatesFolder: (folder: string) => void;
   setTrashModalOpen: (open: boolean) => void;
+  setImportModalOpen: (open: boolean) => void;
   openDailyNote: (dateKey?: string) => Promise<void>;
   toggleExpandedFolder: (relPath: string) => void;
   setAllExpandedFolders: (map: Record<string, boolean>) => void;
@@ -285,6 +287,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   dailyNotesFolder: readStoredDailyFolder(),
   templatesFolder: readStoredTemplatesFolder(),
   trashModalOpen: false,
+  importModalOpen: false,
   recentNotePaths: [],
   expandedFolders: { Projects: true },
   secondaryTabId: null,
@@ -1242,6 +1245,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ templatesFolder: norm });
   },
   setTrashModalOpen: (open) => set({ trashModalOpen: open }),
+  setImportModalOpen: (open) => set({ importModalOpen: open }),
   openDailyNote: async (dateKey) => {
     const key = dateKey && /^\d{4}-\d{2}-\d{2}$/.test(dateKey) ? dateKey : localTodayDateKey();
     const relPath = buildDailyNotePath(get().dailyNotesFolder, key);

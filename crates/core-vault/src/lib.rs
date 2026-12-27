@@ -1,3 +1,4 @@
+pub mod importer;
 pub mod patcher;
 pub mod watcher;
 
@@ -12,6 +13,10 @@ use directories::ProjectDirs;
 use uuid::Uuid;
 use walkdir::WalkDir;
 
+pub use importer::{
+    ImportKind, ImportPreview, ImportResult, execute_import, parse_csv, preview_import,
+    strip_notion_id_suffix,
+};
 pub use patcher::{
     move_top_level_block, patch_columns_widths, patch_frontmatter_field, patch_rename_wikilink,
 };

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { CheckCircle2, ExternalLink, FileCheck2, FolderOpen, Keyboard, RefreshCw, Trash2, X } from 'lucide-react';
+import { CheckCircle2, ExternalLink, FileCheck2, FolderOpen, Keyboard, RefreshCw, Trash2, Upload, X } from 'lucide-react';
 import { t } from '../../i18n';
 import { compareSemver } from '../../lib/exportNote';
 import { api, hasBackend } from '../../lib/ipc';
@@ -26,6 +26,7 @@ export function SettingsModal() {
   const templatesFolder = useAppStore((s) => s.templatesFolder);
   const setTemplatesFolder = useAppStore((s) => s.setTemplatesFolder);
   const setTrashModalOpen = useAppStore((s) => s.setTrashModalOpen);
+  const setImportModalOpen = useAppStore((s) => s.setImportModalOpen);
   const setShortcutsOpen = useAppStore((s) => s.setShortcutsOpen);
   const pushToast = useAppStore((s) => s.pushToast);
 
@@ -317,6 +318,18 @@ export function SettingsModal() {
                 >
                   <RefreshCw size={13} />
                   <span>{t(lang, 'rebuildIndex')}</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="settings-open-import-btn"
+                  onClick={() => {
+                    setOpen(false);
+                    setImportModalOpen(true);
+                  }}
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-[var(--border-subtle)] text-xs hover:bg-[var(--bg-hover)] cursor-pointer"
+                >
+                  <Upload size={13} />
+                  <span>{t(lang, 'importTitle')}</span>
                 </button>
                 <button
                   type="button"

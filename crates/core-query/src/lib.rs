@@ -1,11 +1,13 @@
+pub mod formula;
+
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
 
 use core_index::{IndexStore, db_err};
 use core_model::{
-    CoreError, CoreResult, DatabaseRow, DatabaseSpec, DatabaseViewResult, Diagnostic,
-    DiagnosticSeverity, FilterExpr, FilterOp, KanbanColumn, PropertyType, PropertyValue,
-    ResolvedRelation, SortDir, SortSpec, ViewSpec, ViewType,
+    AggregationSummary, CoreError, CoreResult, DatabaseRow, DatabaseSpec, DatabaseViewResult,
+    Diagnostic, DiagnosticSeverity, FilterExpr, FilterOp, KanbanColumn, PropertyType,
+    PropertyValue, ResolvedRelation, SortDir, SortSpec, ViewSpec, ViewType,
 };
 use rusqlite::params_from_iter;
 use rusqlite::types::Value as SqlValue;
@@ -88,6 +90,11 @@ pub fn validate_cell_value(
         .properties
         .get(field)
         .ok_or_else(|| CoreError::Validation(format!("unknown database property `{field}`")))?;
+    if schema.prop_type == PropertyType::Formula {
+        return Err(CoreError::Validation(format!(
+            "formula field `{field}` is computed read-only"
+        )));
+    }
     let coerced = raw.coerce_for_type(schema.prop_type)?;
     if schema.prop_type == PropertyType::Select
         && !schema.options.is_empty()
@@ -256,6 +263,15 @@ pub fn execute_database_view(
             values.insert(key.clone(), val);
         }
 
+        // Compute Formula properties deterministically after base fields are loaded.
+        for (key, schema) in &spec.properties {
+            if schema.prop_type == PropertyType::Formula {
+                let expr = schema.formula.as_deref().unwrap_or("");
+                let computed = formula::eval_formula(expr, &title, &values);
+                values.insert(key.clone(), computed);
+            }
+        }
+
         rows.push(DatabaseRow {
             note_id,
             rel_path,
@@ -269,6 +285,7 @@ pub fn execute_database_view(
 
     sort_rows(&mut rows, &view.sorts);
     let total_rows = rows.len();
+    let aggregations = compute_aggregations(spec, &rows);
 
     let kanban_columns = if view.view_type == ViewType::Kanban {
         build_kanban_columns(spec, &view, &rows)
@@ -283,8 +300,89 @@ pub fn execute_database_view(
         total_rows,
         rows,
         kanban_columns,
+        aggregations,
         diagnostics,
     })
+}
+
+fn compute_aggregations(
+    spec: &DatabaseSpec,
+    rows: &[DatabaseRow],
+) -> BTreeMap<String, AggregationSummary> {
+    let mut out = BTreeMap::new();
+    let total = rows.len();
+    out.insert(
+        "title".to_string(),
+        AggregationSummary {
+            count: total,
+            non_empty: rows.iter().filter(|r| !r.title.trim().is_empty()).count(),
+            ..Default::default()
+        },
+    );
+    for key in spec.properties.keys() {
+        let mut non_empty = 0usize;
+        let mut nums = Vec::new();
+        let mut checked_count = 0usize;
+        let mut has_bool = false;
+        for row in rows {
+            match row.values.get(key) {
+                Some(PropertyValue::Null) | None => {}
+                Some(PropertyValue::Number(n)) => {
+                    if n.is_finite() {
+                        non_empty += 1;
+                        nums.push(*n);
+                    }
+                }
+                Some(PropertyValue::Bool(b)) => {
+                    non_empty += 1;
+                    has_bool = true;
+                    if *b {
+                        checked_count += 1;
+                    }
+                }
+                Some(PropertyValue::Text(s))
+                | Some(PropertyValue::Date(s))
+                | Some(PropertyValue::Url(s)) => {
+                    if !s.trim().is_empty() {
+                        non_empty += 1;
+                    }
+                }
+                Some(PropertyValue::List(v)) | Some(PropertyValue::Relation(v)) => {
+                    if !v.is_empty() {
+                        non_empty += 1;
+                    }
+                }
+            }
+        }
+        let (sum, avg, min, max) = if nums.is_empty() {
+            (None, None, None, None)
+        } else {
+            let s: f64 = nums.iter().sum();
+            let a = s / nums.len() as f64;
+            let mn = nums.iter().copied().reduce(f64::min);
+            let mx = nums.iter().copied().reduce(f64::max);
+            (Some(s), Some(a), mn, mx)
+        };
+        let checked_pct = if has_bool && total > 0 {
+            Some((checked_count as f64 / total as f64) * 100.0)
+        } else {
+            None
+        };
+        out.insert(
+            key.clone(),
+            AggregationSummary {
+                count: total,
+                non_empty,
+                sum,
+                avg,
+                min,
+                max,
+                checked_count,
+                checked_pct,
+            },
+        );
+    }
+    out
 }
 
 fn compile_filter_expr(

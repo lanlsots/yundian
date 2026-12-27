@@ -164,6 +164,7 @@ pub enum PropertyType {
     Date,
     Url,
     Relation,
+    Formula,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -299,6 +300,7 @@ impl PropertyValue {
                     other.kind_name()
                 ))),
             },
+            PropertyType::Formula => Ok(self.clone()),
         }
     }
 }
@@ -490,6 +492,8 @@ pub struct PropertySchema {
     pub label: Option<String>,
     #[serde(default)]
     pub options: Vec<SelectOption>,
+    #[serde(default)]
+    pub formula: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -619,6 +623,24 @@ pub struct KanbanColumn {
     pub rows: Vec<DatabaseRow>,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct AggregationSummary {
+    pub count: usize,
+    pub non_empty: usize,
+    #[serde(default)]
+    pub sum: Option<f64>,
+    #[serde(default)]
+    pub avg: Option<f64>,
+    #[serde(default)]
+    pub min: Option<f64>,
+    #[serde(default)]
+    pub max: Option<f64>,
+    #[serde(default)]
+    pub checked_count: usize,
+    #[serde(default)]
+    pub checked_pct: Option<f64>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DatabaseViewResult {
     pub db_rel_path: String,
@@ -627,6 +649,8 @@ pub struct DatabaseViewResult {
     pub total_rows: usize,
     pub rows: Vec<DatabaseRow>,
     pub kanban_columns: Vec<KanbanColumn>,
+    #[serde(default)]
+    pub aggregations: BTreeMap<String, AggregationSummary>,
     pub diagnostics: Vec<Diagnostic>,
 }
 

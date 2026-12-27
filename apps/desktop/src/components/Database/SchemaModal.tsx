@@ -12,6 +12,7 @@ const PROP_TYPES: Array<{ id: PropertyType; labelZh: string; labelEn: string }> 
   { id: 'date', labelZh: '日期', labelEn: 'Date' },
   { id: 'url', labelZh: '链接', labelEn: 'URL' },
   { id: 'relation', labelZh: '关联笔记', labelEn: 'Relation' },
+  { id: 'formula', labelZh: '公式', labelEn: 'Formula' },
 ];
 
 const OPTION_COLORS = ['gray', 'blue', 'green', 'amber', 'red', 'purple'];
@@ -35,6 +36,7 @@ export function SchemaModal({ spec, lang, onClose, onSave }: SchemaModalProps) {
   const [newKey, setNewKey] = useState('');
   const [newLabel, setNewLabel] = useState('');
   const [newType, setNewType] = useState<PropertyType>('text');
+  const [newFormula, setNewFormula] = useState('');
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -72,6 +74,7 @@ export function SchemaModal({ spec, lang, onClose, onSave }: SchemaModalProps) {
           type: newType,
           label: newLabel.trim() || k,
           options: defaultOptions,
+          formula: newType === 'formula' ? newFormula.trim() || null : null,
         },
       },
     ]);
@@ -85,6 +88,7 @@ export function SchemaModal({ spec, lang, onClose, onSave }: SchemaModalProps) {
     setNewKey('');
     setNewLabel('');
     setNewType('text');
+    setNewFormula('');
   };
 
   const removeProperty = (key: string) => {
@@ -189,6 +193,7 @@ export function SchemaModal({ spec, lang, onClose, onSave }: SchemaModalProps) {
           type: p.schema.type,
           label: p.schema.label?.trim() || p.key,
           options: p.schema.type === 'select' ? p.schema.options : [],
+          formula: p.schema.type === 'formula' ? p.schema.formula?.trim() || null : null,
         };
       }
       const nextSpec: DatabaseSpec = {
@@ -303,6 +308,27 @@ export function SchemaModal({ spec, lang, onClose, onSave }: SchemaModalProps) {
                       <Trash2 size={13} />
                     </button>
                   </div>
+
+                  {p.schema.type === 'formula' && (
+                    <div className="flex items-center gap-2 pl-1">
+                      <span className="text-[11px] font-mono text-[var(--accent)] shrink-0">fx =</span>
+                      <input
+                        data-testid={`schema-formula-${p.key}`}
+                        value={p.schema.formula ?? ''}
+                        onChange={(e) =>
+                          setProps((prev) =>
+                            prev.map((x) =>
+                              x.key === p.key
+                                ? { ...x, schema: { ...x.schema, formula: e.target.value } }
+                                : x,
+                            ),
+                          )
+                        }
+                        placeholder={lang === 'zh-CN' ? '例如 {price} * {qty} 或 if({done}, 100, 0)' : 'e.g. {price} * {qty} or if({done}, 100, 0)'}
+                        className="flex-1 min-w-0 h-7 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 font-mono text-[11px] outline-none focus:border-[var(--accent-border)]"
+                      />
+                    </div>
+                  )}
 
                   {p.schema.type === 'select' && (
                     <div className="flex flex-wrap items-center gap-1.5 pl-1">
@@ -432,6 +458,15 @@ export function SchemaModal({ spec, lang, onClose, onSave }: SchemaModalProps) {
                   <Plus size={12} />
                   <span>{lang === 'zh-CN' ? '添加属性' : 'Add'}</span>
                 </button>
+                {newType === 'formula' && (
+                  <input
+                    data-testid="schema-new-formula"
+                    value={newFormula}
+                    onChange={(e) => setNewFormula(e.target.value)}
+                    placeholder={lang === 'zh-CN' ? '表达式，如 {price} * {qty} 或 if({done}, 100, 0)' : 'Expression e.g. {price} * {qty}'}
+                    className="w-full h-7.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 font-mono text-[11px] outline-none focus:border-[var(--accent-border)]"
+                  />
+                )}
               </div>
             </>
           ) : (

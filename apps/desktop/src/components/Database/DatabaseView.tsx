@@ -524,6 +524,7 @@ export function DatabaseView({ dbRelPath, compact = false, onOpenFull }: Databas
             spec={data.spec}
             view={data.view}
             rows={filteredRows}
+            aggregations={data.aggregations}
             compact={compact}
             onUpdateCell={(row, field, value) => void handleUpdateCell(row, field, value)}
             onOpenNote={(rel) => void openNote(rel)}

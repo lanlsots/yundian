@@ -28,6 +28,7 @@ import { YundianEditor } from './components/Editor/YundianEditor';
 import { DatabaseView } from './components/Database/DatabaseView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ActionModal, type ModalRequest } from './components/Modals/ActionModal';
+import { ImportModal } from './components/Modals/ImportModal';
 import { SettingsModal } from './components/Modals/SettingsModal';
 import { ShortcutsModal } from './components/Modals/ShortcutsModal';
 import { TrashModal } from './components/Modals/TrashModal';
@@ -754,6 +755,7 @@ export function App() {
       <SettingsModal />
       <ShortcutsModal />
       <TrashModal />
+      <ImportModal />
       <ActionModal request={modal} onClose={() => setModal(null)} />
 
       {/* Tab Right-click Context Menu */}

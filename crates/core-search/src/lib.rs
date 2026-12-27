@@ -86,8 +86,10 @@ impl SearchEngine for SqliteFts5Search<'_> {
                 let (id, rel_path, title, body, bm25_rank) = row.map_err(db_err)?;
                 let (snippet, match_ranges) = build_snippet(&body, &title, &pq.terms);
                 let title_boost = compute_title_boost(&title, &pq.terms);
+                let bigram_boost = compute_cjk_bigram_boost(&title, &body, &pq.terms);
+                let path_boost = compute_path_boost(&rel_path, &pq.terms);
                 // SQLite bm25 returns negative values (more negative = better match).
-                let score = (-bm25_rank) + title_boost;
+                let score = (-bm25_rank) + title_boost + bigram_boost + path_boost;
                 merged.insert(
                     id,
                     SearchHit {
@@ -135,7 +137,10 @@ impl SearchEngine for SqliteFts5Search<'_> {
             for row in rows {
                 let (id, rel_path, title, body) = row.map_err(db_err)?;
                 let (snippet, match_ranges) = build_snippet(&body, &title, &pq.terms);
-                let score = compute_title_boost(&title, &pq.terms) + count_hits(&body, &pq.terms);
+                let score = compute_title_boost(&title, &pq.terms)
+                    + compute_cjk_bigram_boost(&title, &body, &pq.terms)
+                    + compute_path_boost(&rel_path, &pq.terms)
+                    + count_hits(&body, &pq.terms);
                 merged.insert(
                     id,
                     SearchHit {
@@ -164,6 +169,49 @@ impl SearchEngine for SqliteFts5Search<'_> {
         }
         Ok(hits)
     }
+}
+
+fn compute_path_boost(rel_path: &str, terms: &[String]) -> f64 {
+    let lower = rel_path.to_lowercase();
+    terms
+        .iter()
+        .filter(|t| !t.is_empty() && lower.contains(&t.to_lowercase()))
+        .count() as f64
+        * 1.5
+}
+
+/// Pure-Rust CJK bigram & exact-phrase reranker (improves multi-word Chinese ranking with zero model bloat).
+fn compute_cjk_bigram_boost(title: &str, body: &str, terms: &[String]) -> f64 {
+    let tl = title.to_lowercase();
+    let bl = body.to_lowercase();
+    let mut bonus = 0.0;
+    for t in terms {
+        let chars: Vec<char> = t.to_lowercase().chars().collect();
+        if chars.len() < 2 {
+            continue;
+        }
+        let is_cjk = chars.iter().any(|c| ('\u{4e00}'..='\u{9fff}').contains(c));
+        if !is_cjk {
+            continue;
+        }
+        if tl.contains(&t.to_lowercase()) {
+            bonus += 3.0;
+        } else if bl.contains(&t.to_lowercase()) {
+            bonus += 1.2;
+        }
+        if chars.len() >= 3 {
+            let mut matched = 0usize;
+            let total = chars.len() - 1;
+            for w in chars.windows(2) {
+                let bg: String = w.iter().collect();
+                if bl.contains(&bg) || tl.contains(&bg) {
+                    matched += 1;
+                }
+            }
+            bonus += (matched as f64 / total as f64) * 1.5;
+        }
+    }
+    bonus
 }
 
 fn attach_matched_headings(store: &IndexStore, hits: &mut [SearchHit], terms: &[String]) {
