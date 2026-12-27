@@ -865,4 +865,92 @@ views:
             validate_cell_value(&spec, "status", &PropertyValue::Text("invalid".into())).is_err()
         );
     }
+
+    #[test]
+    fn evaluates_formula_columns_aggregations_and_rejects_formula_edits() {
+        let dir = tempdir().unwrap();
+        let vault =
+            VaultManager::open_with_cache_dir(dir.path(), dir.path().join(".cache")).unwrap();
+        let db_yaml = r#"
+schema_version: 1
+id: orders-db
+name: 订单库
+source:
+  folder: Orders
+properties:
+  price: { type: number }
+  qty: { type: number }
+  done: { type: checkbox }
+  total: { type: formula, formula: "{price} * {qty}" }
+views:
+  - id: tbl
+    name: 表格
+    type: table
+    columns: [title, price, qty, done, total]
+    sorts: [{ field: total, dir: desc }]
+  - id: gal
+    name: 画廊
+    type: gallery
+    card_fields: [total]
+  - id: cal
+    name: 日历
+    type: calendar
+"#;
+        vault
+            .write_text_atomic(
+                &RelPath::parse("Orders/_db.ydbase.yaml").unwrap(),
+                db_yaml,
+                None,
+            )
+            .unwrap();
+        vault
+            .write_text_atomic(
+                &RelPath::parse("Orders/A.md").unwrap(),
+                "---\ntitle: A\nprice: 120\nqty: 2\ndone: true\n---\n",
+                None,
+            )
+            .unwrap();
+        vault
+            .write_text_atomic(
+                &RelPath::parse("Orders/B.md").unwrap(),
+                "---\ntitle: B\nprice: 50\nqty: 3\ndone: false\n---\n",
+                None,
+            )
+            .unwrap();
+        let mut store = IndexStore::open(&vault.index_db_path()).unwrap();
+        store.sync_vault(&vault).unwrap();
+
+        let spec = parse_database_spec(db_yaml).unwrap();
+        let res =
+            execute_database_view(&store, "Orders/_db.ydbase.yaml", &spec, Some("tbl")).unwrap();
+        assert_eq!(res.total_rows, 2);
+        assert_eq!(res.rows[0].values["total"], PropertyValue::Number(240.0));
+        assert_eq!(res.rows[1].values["total"], PropertyValue::Number(150.0));
+        let total_agg = &res.aggregations["total"];
+        assert_eq!(total_agg.sum, Some(390.0));
+        assert_eq!(total_agg.avg, Some(195.0));
+        assert_eq!(total_agg.min, Some(150.0));
+        assert_eq!(total_agg.max, Some(240.0));
+        assert_eq!(res.aggregations["done"].checked_pct, Some(50.0));
+
+        // Direct edits to formula columns must fail cleanly.
+        assert!(validate_cell_value(&spec, "total", &PropertyValue::Number(999.0)).is_err());
+
+        // Gallery and calendar views execute cleanly.
+        assert_eq!(
+            execute_database_view(&store, "Orders/_db.ydbase.yaml", &spec, Some("gal"))
+                .unwrap()
+                .total_rows,
+            2
+        );
+        assert_eq!(
+            execute_database_view(&store, "Orders/_db.ydbase.yaml", &spec, Some("cal"))
+                .unwrap()
+                .total_rows,
+            2
+        );
+
+        // Corrupt YAML fails cleanly without panicking.
+        assert!(parse_database_spec(":::invalid: [yaml").is_err());
+    }
 }

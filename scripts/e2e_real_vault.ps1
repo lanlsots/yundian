@@ -70,6 +70,23 @@ Connected back to [[Alpha]] with $cjkLocalFirst.
   $auditMd = Invoke-CliJson @('evolve-audit', '--vault', $tmpRoot)
   Assert-True ($auditMd.Length -gt 20) "evolve-audit output unexpectedly short"
 
+  # 1b. v0.5.0 subcommands: semantic-search, sync-export, sync-merge, plugins
+  $semOut = Invoke-CliJson @('semantic-search', '--vault', $tmpRoot, '--query', $cjkGraph, '--limit', '5') | ConvertFrom-Json
+  $semHits = @($semOut)
+  Assert-True ($semHits.Count -ge 1 -and $semHits[0].rel_path -eq 'Alpha.md') "semantic-search failed to rank Alpha.md first"
+
+  $snapPath = Join-Path $tmpRoot '.cache-snap.json'
+  $snapRes = Invoke-CliJson @('sync-export', '--vault', $tmpRoot, '--out', $snapPath) | ConvertFrom-Json
+  Assert-True ($snapRes.files_exported -ge 3) "sync-export expected >=3 files, got $($snapRes.files_exported)"
+  $mergeRes = Invoke-CliJson @('sync-merge', '--vault', $tmpRoot, '--in', $snapPath) | ConvertFrom-Json
+  Assert-True ($mergeRes.unchanged -ge 3 -and $mergeRes.conflicts.Count -eq 0) "sync-merge self-merge should be unchanged"
+
+  $pdir = Join-Path $tmpRoot '.yundian\plugins'
+  New-Item -ItemType Directory -Path $pdir -Force | Out-Null
+  [System.IO.File]::WriteAllText((Join-Path $pdir 'demo.json'), '{"id":"demo-pack","name":"DemoPack","version":"1.0.0","templates":[{"id":"t1","label":"Demo","snippet":"hi"}]}', [System.Text.UTF8Encoding]::new($false))
+  $plugRes = Invoke-CliJson @('plugins', '--vault', $tmpRoot) | ConvertFrom-Json
+  Assert-True ($plugRes.plugins.Count -eq 1 -and $plugRes.plugins[0].id -eq 'demo-pack') "plugins command failed to load demo-pack"
+
   # 2. Live stdio MCP JSON-RPC 2.0 session
   $mcpRequests = @(
     '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"e2e","version":"0.4.0"}}}',
@@ -124,7 +141,7 @@ Connected back to [[Alpha]] with $cjkLocalFirst.
   Assert-True (-not $byId[6].result.isError) "yundian_graph_health returned isError"
   Assert-True ($byId[7].result.isError -eq $true -or $null -ne $byId[7].error) "Path traversal ../escape.md was NOT rejected!"
 
-  Write-Host "E2E_REAL_VAULT PASS: CLI(stats,create,search,health,suggest,evolve-audit) + MCP(7 JSON-RPC calls, traversal blocked)"
+  Write-Host "E2E_REAL_VAULT PASS: CLI(stats,create,search,semantic-search,health,suggest,evolve-audit,sync-export,sync-merge,plugins) + MCP(7 JSON-RPC calls, traversal blocked)"
 }
 finally {
   if (Test-Path $tmpRoot) {

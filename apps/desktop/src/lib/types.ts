@@ -566,6 +566,35 @@ export interface ImportResult {
   warnings: string[];
 }
 
+export interface PluginTemplate {
+  id: string;
+  label: string;
+  description?: string | null;
+  snippet: string;
+}
+
+export interface PluginCommand {
+  id: string;
+  label: string;
+  description?: string | null;
+  snippet: string;
+}
+
+export interface PluginManifest {
+  id: string;
+  name: string;
+  version: string;
+  description?: string | null;
+  author?: string | null;
+  templates: PluginTemplate[];
+  commands: PluginCommand[];
+}
+
+export interface LoadedPlugins {
+  plugins: PluginManifest[];
+  warnings: string[];
+}
+
 export function isApiError(e: unknown): e is ApiError {
   return typeof e === 'object' && e !== null && 'code' in e && 'message' in e;
 }

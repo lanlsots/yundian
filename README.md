@@ -298,6 +298,15 @@ npm --prefix apps/desktop test
 
 ## 变更日志（Changelog）
 
+### v0.5.0（2026-12-27）
+
+#### 新增与架构升级
+- **模块化拆分（零行为变更）**：`src-tauri/src/service.rs` 拆分为 `service/{mod,notes,standalone,media,database,graph,helpers}.rs`；提取零 DOM 的 `Editor/inlineRules.ts`（独立单测捕获并修复了 `~~a~b~c~~` 删除线正则边界 Bug）以及 `store/{types,storage}.ts`。架构详情见 [docs/ARCHITECTURE_V05.md](docs/ARCHITECTURE_V05.md)。
+- **可插拔 256 维本地语义向量索引**：`core-search/src/vector.rs` 新增可重建的 SQLite `note_vectors` 表与 `Embedder` trait（默认零依赖 `HashEmbedder`，FNV-1a 确定性 L2 归一化特征哈希），并新增 `yundian-cli semantic-search`。
+- **快照式离线同步基础**：`core-vault/src/sync.rs` 提供确定性 JSON 快照导出（`blake3` 哈希）与三路无损合并（分歧生成 `.conflict.<ext>` 副本，严拒路径穿越），新增 `yundian-cli sync-export` / `sync-merge`。
+- **声明式零 `eval` 插件清单**：`core-vault/src/plugins.rs` 安全加载 `<vault>/.yundian/plugins/*.json`（限 64 文件 / 64 KB / 50 项，跳过非法 ID 与符号链接），暴露 `plugins_list` IPC、`yundian-cli plugins` 并在设置页展示已加载清单。
+- **测试与不变量门禁扩展**：补齐 `core-query`、`yundian-cli`、`inlineRules.test.ts` 测试覆盖；静态不变量门禁增至 **15/15**（新增 `PLUGIN_NO_EVAL` 与 `SERVICE_MODULAR_LAYOUT`）。
+
 ### v0.4.0（2026-12-27）
 
 #### 新增
@@ -347,10 +356,10 @@ npm --prefix apps/desktop test
 - [x] M3 核心能力：本地 TF-IDF 语义检索/相似边、图谱时间演化回放与 SVG/PNG 导出、数据库画廊与日历视图、`yundian-cli` 与本地 `stdio` MCP Server、递归进化健康评分闭环
 - [x] 小细节补齐：侧栏按修改时间排序、命令面板匹配 `#heading` 标题跳转
 - [x] 导入与公式计算：Obsidian / Notion 只读导入向导、`Formula` 计算字段与数据库底部聚合、混合检索 Reranker、真实二进制 CLI+MCP 端到端测试
-- [ ] 可插拔重型向量/分词后端：`tantivy-jieba` + `sqlite-vec`（当前已有零依赖 TF-IDF 离线语义引擎）
-- [ ] 远期生态：`Rollup`、`Loro + Iroh` 同步与插件系统
+- [x] 架构与生态基础（v0.5.0）：`service/` / `inlineRules.ts` / `store/` 模块化拆分、256 维可插拔本地向量索引、快照式三路同步基础、声明式零 `eval` 插件清单
+- [ ] 可插拔重型后端与高级协作：`tantivy-jieba` + `sqlite-vec` 外部嵌入、`Rollup`、实时 P2P 同步
 
-> 当前版本 **v0.4.0**，欢迎提交 Issue 与 PR。
+> 当前版本 **v0.5.0**，欢迎提交 Issue 与 PR。
 
 ## 参与贡献
 

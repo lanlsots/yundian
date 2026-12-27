@@ -251,13 +251,40 @@ for (const rel of [
 
 // 13. INLINE_BOLD_NO_CLOBBER: bold spans must not block inner highlight/wikilink/code parsing.
 {
-  const lp = read('apps/desktop/src/components/Editor/livePreview.ts');
-  if (!/noItalicSpans/.test(lp.text) || !/strikeSpans/.test(lp.text)) {
+  const ir = read('apps/desktop/src/components/Editor/inlineRules.ts');
+  if (!/noItalicSpans/.test(ir.text) || !/strikeSpans/.test(ir.text)) {
     fail(
       'INLINE_BOLD_NO_CLOBBER',
-      lp.path,
-      'livePreview.ts must keep bold/bold-italic in noItalicSpans and strikethrough in strikeSpans.',
+      ir.path,
+      'inlineRules.ts must keep bold/bold-italic in noItalicSpans and strikethrough in strikeSpans.',
       'Do not push bold or strike ranges into inlineCodeSpans.',
+    );
+  }
+}
+
+// 14. PLUGIN_NO_EVAL: declarative plugin loader must stay strictly zero-eval.
+{
+  const pl = read('crates/core-vault/src/plugins.rs');
+  if (/\beval\s*\(|new\s+Function|Command::new/.test(pl.text)) {
+    fail(
+      'PLUGIN_NO_EVAL',
+      pl.path,
+      'Declarative plugin loader must never execute dynamic code or subprocesses.',
+      'Only parse validated static JSON manifest fields.',
+    );
+  }
+}
+
+// 15. SERVICE_MODULAR_LAYOUT: keep src-tauri/src/service/ modular instead of monolithic service.rs.
+{
+  const modPath = path.join(repoRoot, 'src-tauri', 'src', 'service', 'mod.rs');
+  const monoPath = path.join(repoRoot, 'src-tauri', 'src', 'service.rs');
+  if (!fs.existsSync(modPath) || fs.existsSync(monoPath)) {
+    fail(
+      'SERVICE_MODULAR_LAYOUT',
+      modPath,
+      'Expected modular src-tauri/src/service/mod.rs without monolithic service.rs.',
+      'Keep Tauri service submodules separated by domain.',
     );
   }
 }
@@ -270,4 +297,4 @@ if (failures.length > 0) {
   process.exit(1);
 }
 
-console.log('INVARIANTS PASSED (13/13 mechanical checks clean)');
+console.log('INVARIANTS PASSED (15/15 mechanical checks clean)');

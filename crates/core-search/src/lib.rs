@@ -1,9 +1,15 @@
+pub mod vector;
+
 use std::collections::HashMap;
 
 use core_index::{IndexStore, db_err};
 use core_model::{CoreResult, SearchHit, SearchQuery, Span};
 use rusqlite::params_from_iter;
 use rusqlite::types::Value as SqlValue;
+pub use vector::{
+    DEFAULT_VEC_DIM, Embedder, HashEmbedder, ensure_vector_table, rebuild_note_vectors,
+    semantic_search,
+};
 
 /// Pluggable search interface so `tantivy-jieba` + `sqlite-vec` can replace or complement
 /// the default SQLite FTS5 engine without changing callers.

@@ -1,20 +1,19 @@
 import { create } from 'zustand';
 import { api, hasBackend, onVaultEvent } from '../lib/ipc';
+import { isApiError, type AppSettings } from '../lib/types';
+import type { ActiveNoteState, AppState, ToastItem } from './types';
 import {
-  isApiError,
-  type AppSettings,
-  type BacklinkEntry,
-  type ConflictInfo,
-  type DatabaseSummary,
-  type Diagnostic,
-  type HeadingRef,
-  type LineEnding,
-  type OpenTab,
-  type PropertyValue,
-  type TagCount,
-  type TreeNode,
-  type VaultInfo,
-} from '../lib/types';
+  DEFAULT_SETTINGS,
+  applyThemeToDom,
+  errMsg,
+  flattenNotes,
+  readStoredIconSet,
+  readStoredOutlineOpen,
+  readStoredOutlineSide,
+  readStoredPanelWidth,
+  resolveTheme,
+} from './storage';
+export type { ActiveNoteState, AppState, ToastItem };
 
 import {
   buildDailyNotePath,
@@ -29,7 +28,6 @@ import {
 } from './templates';
 import {
   type EditorMode,
-  type NavHistory,
   emptyNavHistory,
   loadWorkspaceSession,
   pruneNavHistory,
@@ -43,145 +41,6 @@ import {
   stepNavHistory,
 } from './workspaceSession';
 
-export interface ActiveNoteState {
-  relPath: string;
-  title: string;
-  content: string;
-  savedSha: string;
-  lineEnding: LineEnding;
-  properties: Record<string, PropertyValue>;
-  headings: HeadingRef[];
-  diagnostics: Diagnostic[];
-  backlinks: BacklinkEntry[];
-  dirty: boolean;
-  saving: boolean;
-  conflict: ConflictInfo | null;
-  standalone?: boolean;
-  parentDir?: string;
-}
-
-interface ToastItem {
-  id: number;
-  kind: 'info' | 'success' | 'error';
-  message: string;
-}
-
-interface AppState {
-  booted: boolean;
-  openingVault: boolean;
-  welcomeSkipped: boolean;
-  settings: AppSettings;
-  resolvedTheme: 'light' | 'dark';
-  vault: VaultInfo | null;
-  tree: TreeNode[];
-  databases: DatabaseSummary[];
-  tags: TagCount[];
-  tabs: OpenTab[];
-  activeTabId: string | null;
-  activeNote: ActiveNoteState | null;
-  sidebarOpen: boolean;
-  inspectorOpen: boolean;
-  sidebarWidth: number;
-  inspectorWidth: number;
-  shortcutsOpen: boolean;
-  inspectorTab: 'backlinks' | 'outline' | 'props' | 'graph';
-  outlineOpen: boolean;
-  outlineSide: 'left' | 'right';
-  fileIconSet: 'classic' | 'duotone' | 'paper' | 'neon' | 'mono';
-  editorMode: EditorMode;
-  zenMode: boolean;
-  autoUpdateBacklinksOnMove: boolean;
-  dailyNotesFolder: string;
-  templatesFolder: string;
-  trashModalOpen: boolean;
-  importModalOpen: boolean;
-  recentNotePaths: string[];
-  expandedFolders: Record<string, boolean>;
-  secondaryTabId: string | null;
-  navHistory: NavHistory;
-  graphHealthAutoOpen: boolean;
-  graphRefreshNonce: number;
-  commandOpen: boolean;
-  settingsOpen: boolean;
-  commandInitialQuery: string;
-  dbRefreshTick: number;
-  toasts: ToastItem[];
-  scrollTargetLine: { relPath: string; heading: string; nonce: number } | null;
-
-  boot: () => Promise<void>;
-  pushToast: (kind: ToastItem['kind'], message: string) => void;
-  dismissToast: (id: number) => void;
-  updateSettings: (patch: Partial<AppSettings>) => Promise<void>;
-  toggleTheme: () => Promise<void>;
-  openVaultPath: (path: string) => Promise<void>;
-  pickAndOpenVault: () => Promise<void>;
-  skipWelcome: () => void;
-  createSampleVault: (targetDir?: string) => Promise<void>;
-  refreshVaultMeta: () => Promise<void>;
-  rebuildIndex: () => Promise<void>;
-
-  openNote: (relPath: string, heading?: string, opts?: { skipHistory?: boolean }) => Promise<void>;
-  openExternalFile: (absPath: string, opts?: { skipHistory?: boolean }) => Promise<void>;
-  pickAndOpenMarkdownFile: () => Promise<void>;
-  openDatabase: (relPath: string, name?: string, opts?: { skipHistory?: boolean }) => void;
-  openGraphTab: (opts?: { health?: boolean; skipHistory?: boolean }) => void;
-  openWorkbenchTab: (opts?: { skipHistory?: boolean }) => void;
-  openTarget: (rawTarget: string) => Promise<void>;
-  closeTab: (tabId: string) => void;
-  closeOtherTabs: (tabId: string) => void;
-  closeTabsToRight: (tabId: string) => void;
-  setActiveTab: (tabId: string, opts?: { skipHistory?: boolean }) => Promise<void>;
-  openInSplitPane: (tabId: string) => void;
-  closeSplitPane: () => void;
-  navBack: () => Promise<void>;
-  navForward: () => Promise<void>;
-
-  createNote: (relPath: string) => Promise<void>;
-  createFolder: (relPath: string) => Promise<void>;
-  createDatabase: (folder: string, name: string) => Promise<void>;
-  renameFile: (oldPath: string, newPath: string, updateBacklinks: boolean) => Promise<void>;
-  deleteFile: (relPath: string) => Promise<void>;
-
-  setNoteDraft: (content: string) => void;
-  saveActiveNote: (forceOverwrite?: boolean) => Promise<void>;
-  reloadActiveNoteFromDisk: () => Promise<void>;
-  patchActiveFrontmatter: (key: string, value: PropertyValue | null) => Promise<void>;
-
-  setSidebarOpen: (open: boolean) => void;
-  setInspectorOpen: (open: boolean) => void;
-  setSidebarWidth: (width: number) => void;
-  setInspectorWidth: (width: number) => void;
-  setShortcutsOpen: (open: boolean) => void;
-  setInspectorTab: (tab: AppState['inspectorTab']) => void;
-  setOutlineOpen: (open: boolean) => void;
-  toggleOutlineOpen: () => void;
-  setOutlineSide: (side: 'left' | 'right') => void;
-  setFileIconSet: (setId: AppState['fileIconSet']) => void;
-  setEditorMode: (mode: EditorMode) => void;
-  cycleEditorMode: () => void;
-  toggleZenMode: () => void;
-  setAutoUpdateBacklinksOnMove: (enabled: boolean) => void;
-  setDailyNotesFolder: (folder: string) => void;
-  setTemplatesFolder: (folder: string) => void;
-  setTrashModalOpen: (open: boolean) => void;
-  setImportModalOpen: (open: boolean) => void;
-  openDailyNote: (dateKey?: string) => Promise<void>;
-  toggleExpandedFolder: (relPath: string) => void;
-  setAllExpandedFolders: (map: Record<string, boolean>) => void;
-  setCommandOpen: (open: boolean, initialQuery?: string) => void;
-  setSettingsOpen: (open: boolean) => void;
-  bumpDbRefresh: () => void;
-}
-
-const DEFAULT_SETTINGS: AppSettings = {
-  theme: 'system',
-  language: 'zh-CN',
-  editor_width: 'normal',
-  font_size: 15,
-  last_vault_path: null,
-  recent_vaults: [],
-};
-
 let toastSeq = 1;
 let unlistenWatcher: (() => void) | null = null;
 let unlistenExternal: (() => void) | null = null;
@@ -189,75 +48,6 @@ let unlistenExternalFolder: (() => void) | null = null;
 let unlistenDropUnsupported: (() => void) | null = null;
 let autoSaveTimer: number | null = null;
 let preZenLayout: { sidebarOpen: boolean; inspectorOpen: boolean } | null = null;
-
-function resolveTheme(pref: AppSettings['theme']): 'light' | 'dark' {
-  if (pref === 'light' || pref === 'dark') return pref;
-  if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches) {
-    return 'dark';
-  }
-  return 'light';
-}
-
-function applyThemeToDom(theme: 'light' | 'dark', fontSize: number, pref?: AppSettings['theme']) {
-  if (typeof document === 'undefined') return;
-  document.documentElement.dataset.theme = theme;
-  document.documentElement.style.setProperty('--editor-font-size', `${fontSize}px`);
-  if (pref) {
-    try {
-      window.localStorage.setItem('yundian.themePref', pref);
-    } catch {
-      // Ignore storage errors.
-    }
-  }
-}
-
-function errMsg(e: unknown): string {
-  if (isApiError(e)) return e.message;
-  if (e instanceof Error) return e.message;
-  return String(e);
-}
-
-function readStoredOutlineOpen(): boolean {
-  if (typeof window === 'undefined') return true;
-  try {
-    return window.localStorage.getItem('yundian.editorOutlineVisible') !== 'false';
-  } catch {
-    return true;
-  }
-}
-
-function readStoredOutlineSide(): 'left' | 'right' {
-  if (typeof window === 'undefined') return 'right';
-  try {
-    return window.localStorage.getItem('yundian.editorOutlineSide') === 'left' ? 'left' : 'right';
-  } catch {
-    return 'right';
-  }
-}
-
-function readStoredIconSet(): AppState['fileIconSet'] {
-  if (typeof window === 'undefined') return 'classic';
-  try {
-    const raw = window.localStorage.getItem('yundian.fileIconSet');
-    if (raw === 'classic' || raw === 'duotone' || raw === 'paper' || raw === 'neon' || raw === 'mono') {
-      return raw;
-    }
-    return 'classic';
-  } catch {
-    return 'classic';
-  }
-}
-
-function readStoredPanelWidth(key: string, fallback: number, min: number, max: number): number {
-  if (typeof window === 'undefined') return fallback;
-  try {
-    const raw = Number(window.localStorage.getItem(key));
-    if (!Number.isFinite(raw) || raw <= 0) return fallback;
-    return Math.min(max, Math.max(min, Math.round(raw)));
-  } catch {
-    return fallback;
-  }
-}
 
 export const useAppStore = create<AppState>((set, get) => ({
   booted: false,
@@ -1313,13 +1103,4 @@ function persistSession(get: () => AppState) {
     sidebarOpen: s.zenMode && preZenLayout ? preZenLayout.sidebarOpen : s.sidebarOpen,
     inspectorOpen: s.zenMode && preZenLayout ? preZenLayout.inspectorOpen : s.inspectorOpen,
   });
-}
-
-function flattenNotes(nodes: TreeNode[]): TreeNode[] {
-  const out: TreeNode[] = [];
-  for (const n of nodes) {
-    if (n.kind === 'note') out.push(n);
-    if (n.children.length > 0) out.push(...flattenNotes(n.children));
-  }
-  return out;
 }

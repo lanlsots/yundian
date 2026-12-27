@@ -1,5 +1,7 @@
 pub mod importer;
 pub mod patcher;
+pub mod plugins;
+pub mod sync;
 pub mod watcher;
 
 use std::fs::{self, File};
@@ -19,6 +21,13 @@ pub use importer::{
 };
 pub use patcher::{
     move_top_level_block, patch_columns_widths, patch_frontmatter_field, patch_rename_wikilink,
+};
+pub use plugins::{
+    LoadedPlugins, PluginCommand, PluginManifest, PluginTemplate, load_vault_plugins,
+};
+pub use sync::{
+    SYNC_SCHEMA_VERSION, SyncFileEntry, SyncMergeReport, SyncSnapshot, export_sync_snapshot,
+    merge_sync_snapshot,
 };
 pub use watcher::{CallbackWatcher, EchoSuppressor, VaultEvent, VaultWatcher};
 

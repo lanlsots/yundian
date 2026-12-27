@@ -94,6 +94,7 @@ pub fn run() {
             commands::file_assoc_register,
             commands::import_preview,
             commands::import_execute,
+            commands::plugins_list,
             commands::dialog_pick_import_file,
             commands::asset_save_clipboard,
             commands::asset_read_data_url,

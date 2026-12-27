@@ -3,7 +3,7 @@ import { CheckCircle2, ExternalLink, FileCheck2, FolderOpen, Keyboard, RefreshCw
 import { t } from '../../i18n';
 import { compareSemver } from '../../lib/exportNote';
 import { api, hasBackend } from '../../lib/ipc';
-import type { FileAssocStatusDto } from '../../lib/types';
+import type { FileAssocStatusDto, LoadedPlugins } from '../../lib/types';
 import { useAppStore } from '../../store/useAppStore';
 import { FILE_ICON_SETS, IconSetPreview } from '../Sidebar/fileIconSets';
 
@@ -32,6 +32,7 @@ export function SettingsModal() {
 
   const [assocStatus, setAssocStatus] = useState<FileAssocStatusDto | null>(null);
   const [assocBusy, setAssocBusy] = useState(false);
+  const [pluginsInfo, setPluginsInfo] = useState<LoadedPlugins | null>(null);
   const [updateState, setUpdateState] = useState<
     | { kind: 'idle' }
     | { kind: 'checking' }
@@ -46,7 +47,15 @@ export function SettingsModal() {
       .fileAssocStatus()
       .then(setAssocStatus)
       .catch(() => setAssocStatus(null));
-  }, [open]);
+    if (vault) {
+      api
+        .pluginsList()
+        .then((res) => setPluginsInfo(res && Array.isArray(res.plugins) ? res : null))
+        .catch(() => setPluginsInfo(null));
+    } else {
+      setPluginsInfo(null);
+    }
+  }, [open, vault]);
 
   useEffect(() => {
     if (!open) return;
@@ -110,11 +119,11 @@ export function SettingsModal() {
       onMouseDown={() => setOpen(false)}
     >
       <div
-        className="w-full max-w-xl max-h-[86vh] flex flex-col rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden"
+        className="w-full max-w-xl max-h-[90vh] flex flex-col rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden"
         style={{ boxShadow: 'var(--shadow-lg)' }}
         onMouseDown={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-[var(--border-subtle)]">
+        <div className="flex items-center justify-between px-5 py-3 border-b border-[var(--border-subtle)] shrink-0">
           <h3 className="text-[14px] font-semibold">{t(lang, 'settings')}</h3>
           <button
             type="button"
@@ -125,14 +134,14 @@ export function SettingsModal() {
           </button>
         </div>
 
-        <div className="p-5 space-y-4 text-[13px] overflow-y-auto flex-1">
+        <div className="p-4 space-y-3 text-[13px] overflow-y-auto flex-1">
           <Row label={t(lang, 'theme')}>
             <select
               value={settings.theme}
               onChange={(e) =>
                 void updateSettings({ theme: e.target.value as 'system' | 'light' | 'dark' })
               }
-              className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 text-xs outline-none"
+              className="w-40 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 text-xs outline-none"
             >
               <option value="system">{t(lang, 'themeSystem')}</option>
               <option value="light">{t(lang, 'themeLight')}</option>
@@ -146,7 +155,7 @@ export function SettingsModal() {
               onChange={(e) =>
                 void updateSettings({ language: e.target.value as 'zh-CN' | 'en-US' })
               }
-              className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 text-xs outline-none"
+              className="w-40 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 text-xs outline-none"
             >
               <option value="zh-CN">简体中文</option>
               <option value="en-US">English</option>
@@ -159,7 +168,7 @@ export function SettingsModal() {
               onChange={(e) =>
                 void updateSettings({ editor_width: e.target.value as 'normal' | 'wide' })
               }
-              className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 text-xs outline-none"
+              className="w-40 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 text-xs outline-none"
             >
               <option value="normal">{t(lang, 'widthNormal')}</option>
               <option value="wide">{t(lang, 'widthWide')}</option>
@@ -171,7 +180,7 @@ export function SettingsModal() {
               data-testid="settings-outline-side"
               value={outlineSide}
               onChange={(e) => setOutlineSide(e.target.value as 'left' | 'right')}
-              className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 text-xs outline-none"
+              className="w-40 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 text-xs outline-none"
             >
               <option value="right">{t(lang, 'outlineRight')}</option>
               <option value="left">{t(lang, 'outlineLeft')}</option>
@@ -295,6 +304,36 @@ export function SettingsModal() {
                   {vault.cache_dir}
                 </div>
               </div>
+              {pluginsInfo && Array.isArray(pluginsInfo.plugins) && (
+                <div
+                  data-testid="settings-plugins-section"
+                  className="pt-2 border-t border-[var(--border-subtle)] space-y-1.5"
+                >
+                  <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)]">
+                    <span>
+                      {lang === 'zh-CN'
+                        ? `声明式插件（${pluginsInfo.plugins.length}）`
+                        : `Declarative plugins (${pluginsInfo.plugins.length})`}
+                    </span>
+                    <span className="font-mono text-[10px]">.yundian/plugins/*.json</span>
+                  </div>
+                  {pluginsInfo.plugins.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {pluginsInfo.plugins.map((pl) => (
+                        <span
+                          key={pl.id}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[var(--bg-subtle)] text-[11px] text-[var(--text-secondary)]"
+                        >
+                          <span>{pl.name}</span>
+                          <span className="font-mono text-[10px] text-[var(--text-muted)]">
+                            v{pl.version}
+                          </span>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
               <div className="flex flex-wrap gap-2 pt-1">
                 <button
                   type="button"
@@ -346,8 +385,9 @@ export function SettingsModal() {
               </div>
             </div>
           )}
+        </div>
 
-          <div className="pt-3 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2">
+        <div className="px-5 py-2.5 border-t border-[var(--border-subtle)] bg-[var(--bg-sidebar)] shrink-0 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-xs">
               <span className="text-[var(--text-secondary)]">{t(lang, 'versionLabel')}</span>
               <span className="font-mono text-[var(--text-muted)]">v{__APP_VERSION__}</span>
@@ -400,7 +440,6 @@ export function SettingsModal() {
                 </span>
               </button>
             </div>
-          </div>
         </div>
       </div>
     </div>

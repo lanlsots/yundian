@@ -13,6 +13,7 @@ import { tags as t } from '@lezer/highlight';
 import { parseWikilinkTarget, toggleCheckboxAtLine } from './markdownBlocks';
 import { isMarkdownCodeBlock } from './nestedMarkdown';
 import { getCachedEditorDoc, renderInlineMathHtml } from './richBlocks';
+import { collectInlineSpans } from './inlineRules';
 
 import { LanguageDescription } from '@codemirror/language';
 import { languages } from '@codemirror/language-data';
@@ -730,292 +731,177 @@ function collectDecorations(
         }
       }
 
-      // Inline decorations (skip code spans safely; bold/bold-italic only block inner italic, not highlight/wikilink!)
-      const inlineCodeSpans: Array<[number, number]> = [];
-      const noItalicSpans: Array<[number, number]> = [];
-      const strikeSpans: Array<[number, number]> = [];
-      const codeRe = /`([^`\n]+)`/g;
-      let cm: RegExpExecArray | null;
-      while ((cm = codeRe.exec(text)) !== null) {
-        const s = lineFrom + cm.index;
-        const e = s + cm[0].length;
-        inlineCodeSpans.push([s, e]);
-        if (!isActive) {
-          items.push({ from: s, to: s + 1, deco: Decoration.replace({}) });
-          items.push({ from: e - 1, to: e, deco: Decoration.replace({}) });
-        }
-        items.push({ from: s, to: e, deco: Decoration.mark({ class: 'yd-lp-code' }) });
-      }
-
-      const inInlineCode = (abs: number) =>
-        inlineCodeSpans.some(([a, b]) => abs >= a && abs < b);
-      const inNoItalic = (abs: number) =>
-        noItalicSpans.some(([a, b]) => abs >= a && abs < b);
-      const overlapsStrike = (s: number, e: number) =>
-        strikeSpans.some(([a, b]) => Math.max(s, a) < Math.min(e, b));
-
-      // Standard Markdown images: ![alt](https://...) or ![alt](./local.png)
-      // Handles standalone, indented inside list items, and inline images.
-      const mdImgRe = /!\[([^\]]*)\]\((<[^>\n]+>|[^)\s]+)(?:\s+"[^"\n]*")?\)/g;
-      let im: RegExpExecArray | null;
-      while ((im = mdImgRe.exec(text)) !== null) {
-        const s = lineFrom + im.index;
-        const e = s + im[0].length;
-        if (inInlineCode(s)) continue;
-        const alt = im[1];
-        const rawUrl = im[2].startsWith('<') && im[2].endsWith('>') ? im[2].slice(1, -1).trim() : im[2].trim();
-        inlineCodeSpans.push([s, e]);
-        if (!isActive) {
-          if (isSafeRemoteImageUrl(rawUrl)) {
-            items.push({
-              from: s,
-              to: e,
-              deco: Decoration.replace({ widget: new MarkdownImageWidget(alt, rawUrl) }),
-            });
-          } else if (isSafeRelativeImagePath(rawUrl)) {
-            const cleanPath = safeDecodeUri(rawUrl.split(/[?#]/)[0]).replace(/^\.\//, '');
-            items.push({
-              from: s,
-              to: e,
-              deco: Decoration.replace({ widget: new ImageEmbedWidget(cleanPath, alt) }),
-            });
-          }
-        }
-      }
-
-      // Footnote definition line `[^id]: ...`
-      const fnDef = /^\[\^([^\]]+)\]:\s*/.exec(text);
-      if (fnDef) {
+      // Inline decorations delegated to pure DOM-free inlineRules.ts
+      const { spans: inlineSpans, isFootnoteDef } = collectInlineSpans(text, lineFrom);
+      if (isFootnoteDef) {
         items.push({
           from: lineFrom,
           to: lineFrom,
           deco: Decoration.line({ class: 'yd-lp-footnote-def' }),
         });
       }
-
-      // Inline Math `$...$` (avoids plain currency `$100` / `$5 and $10`)
-      const inlineMathRe = /(?<![\\$])\$(?!\s)([^$\n]+?)(?<!\s)\$(?!\d)/g;
-      let mm: RegExpExecArray | null;
-      while ((mm = inlineMathRe.exec(text)) !== null) {
-        const s = lineFrom + mm.index;
-        const e = s + mm[0].length;
-        if (inInlineCode(s)) continue;
-        // Skip likely currency like "$100" followed by another "$200"
-        if (/^\d+(?:[.,]\d+)?$/.test(mm[1].trim())) continue;
-        inlineCodeSpans.push([s, e]);
-        if (!isActive) {
-          items.push({
-            from: s,
-            to: e,
-            deco: Decoration.replace({ widget: new InlineMathWidget(mm[1]) }),
-          });
-        } else {
-          items.push({ from: s, to: e, deco: Decoration.mark({ class: 'yd-lp-code' }) });
-        }
-      }
-
-      // Standard Markdown links `[label](url)` (excluding images `![...]`)
-      const linkRe = /(?<!!)\[([^\]\n]+)\]\((<[^>\n]+>|[^)\s]+)(?:\s+"[^"\n]*")?\)/g;
-      let lm: RegExpExecArray | null;
-      while ((lm = linkRe.exec(text)) !== null) {
-        const s = lineFrom + lm.index;
-        const e = s + lm[0].length;
-        if (inInlineCode(s)) continue;
-        const label = lm[1];
-        const rawUrl = lm[2].startsWith('<') && lm[2].endsWith('>') ? lm[2].slice(1, -1).trim() : lm[2].trim();
-        if (
-          rawUrl.toLowerCase().startsWith('javascript:') ||
-          rawUrl.toLowerCase().startsWith('vbscript:') ||
-          rawUrl.toLowerCase().startsWith('data:')
-        ) {
-          continue;
-        }
-        inlineCodeSpans.push([s, e]);
-        if (!isActive) {
-          items.push({
-            from: s,
-            to: e,
-            deco: Decoration.replace({
-              widget: new ExternalLinkWidget(label, rawUrl, onOpenLink),
-            }),
-          });
-        } else {
-          items.push({ from: s, to: e, deco: Decoration.mark({ class: 'yd-lp-wikilink' }) });
-        }
-      }
-
-      // Safe inline `<kbd>` and `<mark>` HTML tags
-      const safeTagRe = /<(kbd|mark)>([^<\n]+)<\/\1>/gi;
-      let stm: RegExpExecArray | null;
-      while ((stm = safeTagRe.exec(text)) !== null) {
-        const s = lineFrom + stm.index;
-        const e = s + stm[0].length;
-        if (inInlineCode(s)) continue;
-        inlineCodeSpans.push([s, e]);
-        if (!isActive) {
-          items.push({
-            from: s,
-            to: e,
-            deco: Decoration.replace({
-              widget: new InlineTagWidget(stm[1].toLowerCase() as 'kbd' | 'mark', stm[2]),
-            }),
-          });
-        }
-      }
-
-      // Bold+Italic `***...***`
-      const biRe = /\*\*\*([^*\n]+)\*\*\*/g;
-      let bim: RegExpExecArray | null;
-      while ((bim = biRe.exec(text)) !== null) {
-        const s = lineFrom + bim.index;
-        const e = s + bim[0].length;
-        if (inInlineCode(s)) continue;
-        noItalicSpans.push([s, e]);
-        if (!isActive) {
-          items.push({ from: s, to: s + 3, deco: Decoration.replace({}) });
-          items.push({ from: e - 3, to: e, deco: Decoration.replace({}) });
-        }
-        items.push({ from: s + 3, to: e - 3, deco: Decoration.mark({ class: 'yd-lp-strong yd-lp-em' }) });
-      }
-
-      // Bold **...** (keeps inner ==highlight==, [[wikilink]], `code`, [link](url) parsable)
-      const boldRe = /\*\*([^*\n]+)\*\*/g;
-      let bm: RegExpExecArray | null;
-      while ((bm = boldRe.exec(text)) !== null) {
-        const s = lineFrom + bm.index;
-        const e = s + bm[0].length;
-        if (inInlineCode(s) || inNoItalic(s)) continue;
-        noItalicSpans.push([s, e]);
-        if (!isActive) {
-          items.push({ from: s, to: s + 2, deco: Decoration.replace({}) });
-          items.push({ from: e - 2, to: e, deco: Decoration.replace({}) });
-        }
-        items.push({ from: s + 2, to: e - 2, deco: Decoration.mark({ class: 'yd-lp-strong' }) });
-      }
-
-      // Italic `*...*` or `_..._` (skip snake_case and bold spans)
-      const italicRe = /(?<![*\w])(\*([^*\s][^*\n]*?)\*|_([^_\s][^_\n]*?)_)(?![*\w])/g;
-      let itm: RegExpExecArray | null;
-      while ((itm = italicRe.exec(text)) !== null) {
-        const s = lineFrom + itm.index;
-        const e = s + itm[0].length;
-        if (inInlineCode(s) || inNoItalic(s)) continue;
-        if (!isActive) {
-          items.push({ from: s, to: s + 1, deco: Decoration.replace({}) });
-          items.push({ from: e - 1, to: e, deco: Decoration.replace({}) });
-        }
-        items.push({ from: s + 1, to: e - 1, deco: Decoration.mark({ class: 'yd-lp-em' }) });
-      }
-
-      // Highlight `==...==` (Obsidian / Typora)
-      const hlRe = /==([^=\n]+)==/g;
-      let hlm: RegExpExecArray | null;
-      while ((hlm = hlRe.exec(text)) !== null) {
-        const s = lineFrom + hlm.index;
-        const e = s + hlm[0].length;
-        if (inInlineCode(s)) continue;
-        if (!isActive) {
-          items.push({ from: s, to: s + 2, deco: Decoration.replace({}) });
-          items.push({ from: e - 2, to: e, deco: Decoration.replace({}) });
-        }
-        items.push({ from: s + 2, to: e - 2, deco: Decoration.mark({ class: 'yd-lp-highlight' }) });
-      }
-
-      // Strikethrough ~~...~~
-      const strikeRe = /~~([^~\n]+)~~/g;
-      let sm: RegExpExecArray | null;
-      while ((sm = strikeRe.exec(text)) !== null) {
-        const s = lineFrom + sm.index;
-        const e = s + sm[0].length;
-        if (inInlineCode(s)) continue;
-        strikeSpans.push([s, e]);
-        if (!isActive) {
-          items.push({ from: s, to: s + 2, deco: Decoration.replace({}) });
-          items.push({ from: e - 2, to: e, deco: Decoration.replace({}) });
-        }
-        items.push({ from: s + 2, to: e - 2, deco: Decoration.mark({ class: 'yd-lp-strike' }) });
-      }
-
-      // Subscript `~...~` & Superscript `^...^` (skip inside ~~strikethrough~~)
-      const subRe = /(?<!~)~([^~\s][^~\n]*)~(?!~)/g;
-      let subm: RegExpExecArray | null;
-      while ((subm = subRe.exec(text)) !== null) {
-        const s = lineFrom + subm.index;
-        const e = s + subm[0].length;
-        if (inInlineCode(s) || overlapsStrike(s, e)) continue;
-        if (!isActive) {
-          items.push({ from: s, to: s + 1, deco: Decoration.replace({}) });
-          items.push({ from: e - 1, to: e, deco: Decoration.replace({}) });
-        }
-        items.push({ from: s + 1, to: e - 1, deco: Decoration.mark({ class: 'yd-lp-sub' }) });
-      }
-      const supRe = /(?<!\^)\^([^\^\s][^\^\n]*)\^(?!\^)/g;
-      let supm: RegExpExecArray | null;
-      while ((supm = supRe.exec(text)) !== null) {
-        const s = lineFrom + supm.index;
-        const e = s + supm[0].length;
-        if (inInlineCode(s)) continue;
-        if (!isActive) {
-          items.push({ from: s, to: s + 1, deco: Decoration.replace({}) });
-          items.push({ from: e - 1, to: e, deco: Decoration.replace({}) });
-        }
-        items.push({ from: s + 1, to: e - 1, deco: Decoration.mark({ class: 'yd-lp-sup' }) });
-      }
-
-      // Footnote inline ref `[^id]`
-      const fnRefRe = /\[\^([^\]\n]+)\](?!:)/g;
-      let fnm: RegExpExecArray | null;
-      while ((fnm = fnRefRe.exec(text)) !== null) {
-        const s = lineFrom + fnm.index;
-        const e = s + fnm[0].length;
-        if (inInlineCode(s)) continue;
-        items.push({ from: s, to: e, deco: Decoration.mark({ class: 'yd-lp-footnote' }) });
-      }
-
-      // Wikilinks [[...]] (not embeds ![[...]])
-      const wlRe = /(?<!!)\[\[([^\]\n]+)\]\]/g;
-      let wm: RegExpExecArray | null;
-      while ((wm = wlRe.exec(text)) !== null) {
-        const s = lineFrom + wm.index;
-        const e = s + wm[0].length;
-        if (inInlineCode(s)) continue;
-        const parsed = parseWikilinkTarget(wm[1]);
-        const label = parsed.alias || parsed.target;
-        if (!isActive) {
-          items.push({
-            from: s,
-            to: e,
-            deco: Decoration.replace({
-              widget: new WikilinkWidget(label, wm[1], onOpenLink),
-            }),
-          });
-        } else {
-          items.push({ from: s, to: e, deco: Decoration.mark({ class: 'yd-lp-wikilink' }) });
-        }
-      }
-
-      // Inline #tags
-      const tagRe = /(^|[\s(\[{,;，；])(#[^\s#()[\]{},;，；`]+)/g;
-      let tgm: RegExpExecArray | null;
-      while ((tgm = tagRe.exec(text)) !== null) {
-        const hashStart = lineFrom + tgm.index + tgm[1].length;
-        const hashEnd = hashStart + tgm[2].length;
-        if (inInlineCode(hashStart) || /^#\d+$/.test(tgm[2])) continue;
-        if (hashStart === lineFrom) continue; // heading `# ` already handled
-        items.push({ from: hashStart, to: hashEnd, deco: Decoration.mark({ class: 'yd-lp-tag' }) });
-      }
-
-      // Trailing ^block-id anchor
-      const am = /\s+(\^[a-zA-Z0-9_-]+)\s*$/.exec(text);
-      if (am) {
-        const anchorStart = lineFrom + am.index + (am[0].length - am[0].trimStart().length);
-        const anchorEnd = anchorStart + am[1].length;
-        if (!inInlineCode(anchorStart)) {
-          items.push({
-            from: anchorStart,
-            to: anchorEnd,
-            deco: Decoration.mark({ class: 'yd-lp-anchor' }),
-          });
+      for (const sp of inlineSpans) {
+        switch (sp.kind) {
+          case 'code':
+            if (!isActive) {
+              items.push({ from: sp.from, to: sp.from + 1, deco: Decoration.replace({}) });
+              items.push({ from: sp.to - 1, to: sp.to, deco: Decoration.replace({}) });
+            }
+            items.push({ from: sp.from, to: sp.to, deco: Decoration.mark({ class: 'yd-lp-code' }) });
+            break;
+          case 'md_image':
+            if (!isActive) {
+              if (isSafeRemoteImageUrl(sp.url)) {
+                items.push({
+                  from: sp.from,
+                  to: sp.to,
+                  deco: Decoration.replace({ widget: new MarkdownImageWidget(sp.alt, sp.url) }),
+                });
+              } else if (isSafeRelativeImagePath(sp.url)) {
+                const cleanPath = safeDecodeUri(sp.url.split(/[?#]/)[0]).replace(/^\.\//, '');
+                items.push({
+                  from: sp.from,
+                  to: sp.to,
+                  deco: Decoration.replace({ widget: new ImageEmbedWidget(cleanPath, sp.alt) }),
+                });
+              }
+            }
+            break;
+          case 'math':
+            if (!isActive) {
+              items.push({
+                from: sp.from,
+                to: sp.to,
+                deco: Decoration.replace({ widget: new InlineMathWidget(sp.tex) }),
+              });
+            } else {
+              items.push({ from: sp.from, to: sp.to, deco: Decoration.mark({ class: 'yd-lp-code' }) });
+            }
+            break;
+          case 'link':
+            if (!isActive) {
+              items.push({
+                from: sp.from,
+                to: sp.to,
+                deco: Decoration.replace({
+                  widget: new ExternalLinkWidget(sp.label, sp.url, onOpenLink),
+                }),
+              });
+            } else {
+              items.push({ from: sp.from, to: sp.to, deco: Decoration.mark({ class: 'yd-lp-wikilink' }) });
+            }
+            break;
+          case 'safe_tag':
+            if (!isActive) {
+              items.push({
+                from: sp.from,
+                to: sp.to,
+                deco: Decoration.replace({ widget: new InlineTagWidget(sp.tag, sp.content) }),
+              });
+            }
+            break;
+          case 'bold_italic':
+            if (!isActive) {
+              items.push({ from: sp.from, to: sp.from + 3, deco: Decoration.replace({}) });
+              items.push({ from: sp.to - 3, to: sp.to, deco: Decoration.replace({}) });
+            }
+            items.push({
+              from: sp.from + 3,
+              to: sp.to - 3,
+              deco: Decoration.mark({ class: 'yd-lp-strong yd-lp-em' }),
+            });
+            break;
+          case 'bold':
+            if (!isActive) {
+              items.push({ from: sp.from, to: sp.from + 2, deco: Decoration.replace({}) });
+              items.push({ from: sp.to - 2, to: sp.to, deco: Decoration.replace({}) });
+            }
+            items.push({
+              from: sp.from + 2,
+              to: sp.to - 2,
+              deco: Decoration.mark({ class: 'yd-lp-strong' }),
+            });
+            break;
+          case 'italic':
+            if (!isActive) {
+              items.push({ from: sp.from, to: sp.from + 1, deco: Decoration.replace({}) });
+              items.push({ from: sp.to - 1, to: sp.to, deco: Decoration.replace({}) });
+            }
+            items.push({
+              from: sp.from + 1,
+              to: sp.to - 1,
+              deco: Decoration.mark({ class: 'yd-lp-em' }),
+            });
+            break;
+          case 'highlight':
+            if (!isActive) {
+              items.push({ from: sp.from, to: sp.from + 2, deco: Decoration.replace({}) });
+              items.push({ from: sp.to - 2, to: sp.to, deco: Decoration.replace({}) });
+            }
+            items.push({
+              from: sp.from + 2,
+              to: sp.to - 2,
+              deco: Decoration.mark({ class: 'yd-lp-highlight' }),
+            });
+            break;
+          case 'strike':
+            if (!isActive) {
+              items.push({ from: sp.from, to: sp.from + 2, deco: Decoration.replace({}) });
+              items.push({ from: sp.to - 2, to: sp.to, deco: Decoration.replace({}) });
+            }
+            items.push({
+              from: sp.from + 2,
+              to: sp.to - 2,
+              deco: Decoration.mark({ class: 'yd-lp-strike' }),
+            });
+            break;
+          case 'sub':
+            if (!isActive) {
+              items.push({ from: sp.from, to: sp.from + 1, deco: Decoration.replace({}) });
+              items.push({ from: sp.to - 1, to: sp.to, deco: Decoration.replace({}) });
+            }
+            items.push({
+              from: sp.from + 1,
+              to: sp.to - 1,
+              deco: Decoration.mark({ class: 'yd-lp-sub' }),
+            });
+            break;
+          case 'sup':
+            if (!isActive) {
+              items.push({ from: sp.from, to: sp.from + 1, deco: Decoration.replace({}) });
+              items.push({ from: sp.to - 1, to: sp.to, deco: Decoration.replace({}) });
+            }
+            items.push({
+              from: sp.from + 1,
+              to: sp.to - 1,
+              deco: Decoration.mark({ class: 'yd-lp-sup' }),
+            });
+            break;
+          case 'footnote_ref':
+            items.push({ from: sp.from, to: sp.to, deco: Decoration.mark({ class: 'yd-lp-footnote' }) });
+            break;
+          case 'wikilink': {
+            const parsed = parseWikilinkTarget(sp.raw);
+            const label = parsed.alias || parsed.target;
+            if (!isActive) {
+              items.push({
+                from: sp.from,
+                to: sp.to,
+                deco: Decoration.replace({
+                  widget: new WikilinkWidget(label, sp.raw, onOpenLink),
+                }),
+              });
+            } else {
+              items.push({ from: sp.from, to: sp.to, deco: Decoration.mark({ class: 'yd-lp-wikilink' }) });
+            }
+            break;
+          }
+          case 'tag':
+            items.push({ from: sp.from, to: sp.to, deco: Decoration.mark({ class: 'yd-lp-tag' }) });
+            break;
+          case 'anchor':
+            items.push({ from: sp.from, to: sp.to, deco: Decoration.mark({ class: 'yd-lp-anchor' }) });
+            break;
         }
       }
 

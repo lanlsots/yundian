@@ -7,7 +7,8 @@ use core_model::{
     PropertyValue, SearchHit, SearchQuery, Span, TagCount, VaultWritingStatsDto, WikilinkCandidate,
 };
 use core_vault::{
-    CallbackWatcher, ImportKind, ImportPreview, ImportResult, VaultEvent, VaultWatcher,
+    CallbackWatcher, ImportKind, ImportPreview, ImportResult, LoadedPlugins, VaultEvent,
+    VaultWatcher,
 };
 use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_dialog::DialogExt;
@@ -557,6 +558,11 @@ pub fn import_execute(
     state
         .service
         .import_execute(&source_path, kind, target_name.as_deref())
+}
+
+#[tauri::command]
+pub fn plugins_list(state: State<'_, AppState>) -> ApiResult<LoadedPlugins> {
+    state.service.plugins_list()
 }
 
 #[tauri::command]

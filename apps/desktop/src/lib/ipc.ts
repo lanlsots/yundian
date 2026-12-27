@@ -19,6 +19,7 @@ import type {
   ImportKind,
   ImportPreview,
   ImportResult,
+  LoadedPlugins,
   NoteDocument,
   NoteSaveResult,
   PropertyValue,
@@ -219,6 +220,7 @@ export const api = {
       kind,
       targetName: targetName ?? null,
     }),
+  pluginsList: () => call<LoadedPlugins>('plugins_list'),
   dialogPickImportFile: () => call<string | null>('dialog_pick_import_file'),
   revealInExplorer: (relPath?: string | null) =>
     call<void>('shell_reveal_in_explorer', { relPath: relPath ?? null }),

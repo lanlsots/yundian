@@ -8,9 +8,9 @@ use core_graph::{
 use core_index::IndexStore;
 use core_model::{PropertyValue, RelPath, SearchQuery};
 use core_query::execute_database_view;
-use core_search::{SearchEngine, SqliteFts5Search};
-use core_vault::VaultManager;
+use core_search::{HashEmbedder, SearchEngine, SqliteFts5Search, semantic_search};
 use core_vault::patcher::patch_frontmatter_field;
+use core_vault::{VaultManager, export_sync_snapshot, load_vault_plugins, merge_sync_snapshot};
 use serde_json::{Value, json};
 
 struct CliVault {
@@ -44,11 +44,15 @@ fn print_usage() {
          Usage:\n\
          \tyundian-cli stats --vault <dir>\n\
          \tyundian-cli search --vault <dir> --query <q> [--tag <t>] [--limit <n>]\n\
+         \tyundian-cli semantic-search --vault <dir> --query <q> [--limit <n>]\n\
          \tyundian-cli read --vault <dir> --note <rel_path>\n\
          \tyundian-cli create --vault <dir> --note <rel_path> [--content <text>]\n\
          \tyundian-cli health --vault <dir>\n\
          \tyundian-cli suggest --vault <dir> --note <rel_path> [--limit <n>]\n\
          \tyundian-cli evolve-audit --vault <dir>\n\
+         \tyundian-cli sync-export --vault <dir> --out <snapshot.json>\n\
+         \tyundian-cli sync-merge --vault <dir> --in <snapshot.json> [--base <base.json>]\n\
+         \tyundian-cli plugins --vault <dir>\n\
          \tyundian-cli mcp --vault <dir>",
         env!("CARGO_PKG_VERSION")
     );
@@ -553,6 +557,55 @@ fn main() {
             .and_then(|val| serde_json::to_string_pretty(&val).map_err(|e| e.to_string()))
             .map(Some)
         }
+        "semantic-search" => {
+            let query = flag_value(&args, "--query").unwrap_or_default();
+            let limit = flag_value(&args, "--limit")
+                .and_then(|s| s.parse::<usize>().ok())
+                .unwrap_or(20);
+            let emb = HashEmbedder::new();
+            semantic_search(&v.store, &emb, &query, limit)
+                .map_err(|e| e.to_string())
+                .and_then(|hits| serde_json::to_string_pretty(&hits).map_err(|e| e.to_string()))
+                .map(Some)
+        }
+        "sync-export" => flag_value(&args, "--out")
+            .ok_or_else(|| "Missing required --out <snapshot.json>".to_string())
+            .and_then(|out| {
+                export_sync_snapshot(&v.manager, Path::new(&out))
+                    .map_err(|e| e.to_string())
+                    .and_then(|snap| {
+                        serde_json::to_string_pretty(&json!({
+                            "version": snap.version,
+                            "vault_name": snap.vault_name,
+                            "files_exported": snap.files.len(),
+                            "out": out,
+                        }))
+                        .map_err(|e| e.to_string())
+                    })
+            })
+            .map(Some),
+        "sync-merge" => flag_value(&args, "--in")
+            .ok_or_else(|| "Missing required --in <snapshot.json>".to_string())
+            .and_then(|incoming| {
+                let base = flag_value(&args, "--base");
+                merge_sync_snapshot(
+                    &v.manager,
+                    Path::new(&incoming),
+                    base.as_deref().map(Path::new),
+                )
+                .map_err(|e| e.to_string())
+                .and_then(|rep| {
+                    let _ = v.refresh();
+                    serde_json::to_string_pretty(&rep).map_err(|e| e.to_string())
+                })
+            })
+            .map(Some),
+        "plugins" => {
+            let loaded = load_vault_plugins(v.manager.root());
+            serde_json::to_string_pretty(&loaded)
+                .map_err(|e| e.to_string())
+                .map(Some)
+        }
         other => Err(format!("Unknown subcommand: {other}")),
     };
 
@@ -657,5 +710,52 @@ mod tests {
         let updated = std::fs::read_to_string(dir.path().join("Alpha.md")).unwrap();
         assert!(updated.contains("status: evergreen"));
         assert!(updated.contains("探讨异步缓存优化与 [[Beta]]。"));
+    }
+
+    #[test]
+    fn mcp_rejects_unknown_tools_and_supports_semantic_sync_and_plugins() {
+        let dir = tempdir().unwrap();
+        let manager =
+            VaultManager::open_with_cache_dir(dir.path(), dir.path().join(".cache")).unwrap();
+        manager
+            .write_text_atomic(
+                &RelPath::parse("Vector.md").unwrap(),
+                "# 向量检索\n使用确定性哈希向量进行本地中文语义检索。\n",
+                None,
+            )
+            .unwrap();
+        let mut store = IndexStore::open(&manager.index_db_path()).unwrap();
+        store.sync_vault(&manager).unwrap();
+        let mut v = CliVault { manager, store };
+
+        let unknown = handle_jsonrpc_line(
+            &mut v,
+            r#"{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"does_not_exist","arguments":{}}}"#,
+        )
+        .unwrap();
+        assert_eq!(unknown["result"]["isError"], true);
+
+        let bad_method =
+            handle_jsonrpc_line(&mut v, r#"{"jsonrpc":"2.0","id":10,"method":"nope"}"#).unwrap();
+        assert!(bad_method.get("error").is_some());
+
+        let emb = HashEmbedder::new();
+        let hits = semantic_search(&v.store, &emb, "中文语义向量", 5).unwrap();
+        assert_eq!(hits[0].rel_path, "Vector.md");
+
+        let snap_path = dir.path().join(".cache").join("snap.json");
+        let snap = export_sync_snapshot(&v.manager, &snap_path).unwrap();
+        assert_eq!(snap.files.len(), 1);
+        let rep = merge_sync_snapshot(&v.manager, &snap_path, None).unwrap();
+        assert_eq!(rep.unchanged, 1);
+
+        let pdir = dir.path().join(".yundian").join("plugins");
+        std::fs::create_dir_all(&pdir).unwrap();
+        std::fs::write(
+            pdir.join("demo.json"),
+            r#"{"id":"demo","name":"Demo","templates":[]}"#,
+        )
+        .unwrap();
+        assert_eq!(load_vault_plugins(v.manager.root()).plugins.len(), 1);
     }
 }
