@@ -200,6 +200,8 @@ pub struct TreeNode {
     /// `"folder"`, `"note"`, or `"database"`
     pub kind: String,
     #[serde(default)]
+    pub mtime_ms: i64,
+    #[serde(default)]
     pub children: Vec<TreeNode>,
 }
 
@@ -508,10 +510,18 @@ impl AppService {
             } else {
                 "note"
             };
+            let mtime_ms = entry
+                .metadata()
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as i64)
+                .unwrap_or(0);
             folders.entry(parent).or_default().push(TreeNode {
                 name: rel.file_name().to_string(),
                 rel_path: rel.as_str().to_string(),
                 kind: kind.into(),
+                mtime_ms,
                 children: Vec::new(),
             });
         }
@@ -529,11 +539,13 @@ impl AppService {
             }
             let mut children = built.remove(&key).unwrap_or_default();
             sort_tree_nodes(&mut children);
+            let max_mtime = children.iter().map(|c| c.mtime_ms).max().unwrap_or(0);
             let (parent, name) = key.rsplit_once('/').unwrap_or(("", key.as_str()));
             built.entry(parent.to_string()).or_default().push(TreeNode {
                 name: name.to_string(),
                 rel_path: key,
                 kind: "folder".into(),
+                mtime_ms: max_mtime,
                 children,
             });
         }
@@ -1416,6 +1428,7 @@ impl AppService {
                     ],
                     column_widths: BTreeMap::new(),
                     group_by: None,
+                    date_field: None,
                     card_fields: Vec::new(),
                     sorts: vec![SortSpec {
                         field: "priority".into(),
@@ -1430,6 +1443,7 @@ impl AppService {
                     columns: Vec::new(),
                     column_widths: BTreeMap::new(),
                     group_by: Some("status".into()),
+                    date_field: None,
                     card_fields: vec!["priority".into(), "due".into(), "tags".into()],
                     sorts: vec![SortSpec {
                         field: "priority".into(),

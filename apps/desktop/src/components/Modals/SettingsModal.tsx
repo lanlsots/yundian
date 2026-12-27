@@ -47,6 +47,18 @@ export function SettingsModal() {
       .catch(() => setAssocStatus(null));
   }, [open]);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, setOpen]);
+
   if (!open) return null;
   const lang = settings.language;
 
@@ -59,7 +71,7 @@ export function SettingsModal() {
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const data = (await resp.json()) as { tag_name?: string; html_url?: string };
       const tag = data.tag_name ?? '';
-      if (tag && compareSemver('0.2.0', tag) > 0) {
+      if (tag && compareSemver(__APP_VERSION__, tag) > 0) {
         setUpdateState({
           kind: 'available',
           tag,
@@ -325,7 +337,7 @@ export function SettingsModal() {
           <div className="pt-3 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-xs">
               <span className="text-[var(--text-secondary)]">{t(lang, 'versionLabel')}</span>
-              <span className="font-mono text-[var(--text-muted)]">v0.2.0</span>
+              <span className="font-mono text-[var(--text-muted)]">v{__APP_VERSION__}</span>
               {updateState.kind === 'latest' && (
                 <span className="text-[11px] px-1.5 py-0.5 rounded bg-[var(--success-soft)] text-[var(--success)]">
                   {t(lang, 'updateLatest')}

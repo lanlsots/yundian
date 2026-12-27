@@ -194,6 +194,8 @@ export const api = {
   dialogPickMarkdownFile: () => call<string | null>('dialog_pick_markdown_file'),
   dialogSaveHtml: (defaultName: string, html: string) =>
     call<string | null>('dialog_save_html', { defaultName, html }),
+  dialogSaveFile: (defaultName: string, base64Data: string, ext: 'svg' | 'png' | 'html' | 'md') =>
+    call<string | null>('dialog_save_file', { defaultName, base64Data, ext }),
   takePendingExternalFiles: () => call<string[]>('take_pending_external_files'),
   standaloneRead: (absPath: string) =>
     call<StandaloneNoteDocument>('standalone_read', { absPath }),

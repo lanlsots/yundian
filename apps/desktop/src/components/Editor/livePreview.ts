@@ -68,6 +68,7 @@ class CodeBlockHeaderWidget extends WidgetType {
         copyBtn.textContent = '已复制';
         copyBtn.classList.add('copied');
         window.setTimeout(() => {
+          if (!copyBtn.isConnected) return;
           copyBtn.textContent = '复制';
           copyBtn.classList.remove('copied');
         }, 1500);
@@ -225,6 +226,43 @@ class InlineTagWidget extends WidgetType {
   }
 }
 
+type CalloutFamily = 'note' | 'info' | 'tip' | 'warning' | 'danger' | 'example' | 'quote';
+
+const CALLOUT_HEADER_LINE_RE =
+  /^\[!(note|abstract|summary|info|todo|tip|hint|success|check|question|help|warning|caution|important|failure|danger|error|bug|example|quote)\][ \t]*(.*)$/i;
+
+const CALLOUT_SVG_PATHS: Record<CalloutFamily, string[]> = {
+  note: ['M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z', 'M14 2v6h6', 'M8 13h8', 'M8 17h5'],
+  info: ['M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z', 'M12 16v-4', 'M12 8h.01'],
+  tip: ['M9 18h6', 'M10 22h4', 'M12 2a7 7 0 0 0-4 12.7c.7.5 1 1.3 1 2.1v.2h6v-.2c0-.8.3-1.6 1-2.1A7 7 0 0 0 12 2Z'],
+  warning: ['M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z', 'M12 9v4', 'M12 17h.01'],
+  danger: ['M7.86 2h8.28L22 7.86v8.28L16.14 22H7.86L2 16.14V7.86Z', 'M12 8v4', 'M12 16h.01'],
+  example: ['M8 6h13', 'M8 12h13', 'M8 18h13', 'M3 6h.01', 'M3 12h.01', 'M3 18h.01'],
+  quote: ['M3 21c3 0 7-1 7-8V5c0-1.25-.75-2-2-2H4c-1.25 0-2 .75-2 2v6c0 1.25.75 2 2 2h4c0 3-1 5-5 6Z', 'M15 21c3 0 7-1 7-8V5c0-1.25-.75-2-2-2h-4c-1.25 0-2 .75-2 2v6c0 1.25.75 2 2 2h4c0 3-1 5-5 6Z'],
+};
+
+function classifyCalloutKind(rawKind: string): { family: CalloutFamily; className: string } {
+  const kind = rawKind.toLowerCase();
+  let family: CalloutFamily = 'note';
+  if (kind === 'info' || kind === 'abstract' || kind === 'summary') {
+    family = 'info';
+  } else if (kind === 'tip' || kind === 'hint' || kind === 'success' || kind === 'check') {
+    family = 'tip';
+  } else if (kind === 'warning' || kind === 'caution' || kind === 'important' || kind === 'question' || kind === 'help') {
+    family = 'warning';
+  } else if (kind === 'danger' || kind === 'failure' || kind === 'error' || kind === 'bug') {
+    family = 'danger';
+  } else if (kind === 'example') {
+    family = 'example';
+  } else if (kind === 'quote') {
+    family = 'quote';
+  }
+  return {
+    family,
+    className: family === 'note' ? 'yd-lp-callout' : `yd-lp-callout yd-lp-callout-${family}`,
+  };
+}
+
 class CalloutTitleWidget extends WidgetType {
   constructor(
     readonly kind: string,
@@ -236,11 +274,36 @@ class CalloutTitleWidget extends WidgetType {
     return other.kind === this.kind && other.title === this.title;
   }
   toDOM() {
-    const span = document.createElement('span');
-    span.className = 'yd-lp-callout-title';
-    const label = this.title.trim() || this.kind.toUpperCase();
-    span.textContent = `${this.kind.toUpperCase()} · ${label}`;
-    return span;
+    const { family } = classifyCalloutKind(this.kind);
+    const wrap = document.createElement('span');
+    wrap.className = `yd-lp-callout-title yd-lp-callout-title-${family}`;
+
+    const svgNS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(svgNS, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('width', '14');
+    svg.setAttribute('height', '14');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '2');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.classList.add('yd-lp-callout-icon');
+    for (const d of CALLOUT_SVG_PATHS[family]) {
+      const path = document.createElementNS(svgNS, 'path');
+      path.setAttribute('d', d);
+      svg.appendChild(path);
+    }
+    wrap.appendChild(svg);
+
+    const upperKind = this.kind.toUpperCase();
+    const trimmedTitle = this.title.trim();
+    const textEl = document.createElement('span');
+    textEl.className = 'yd-lp-callout-title-text';
+    textEl.textContent = trimmedTitle || upperKind;
+    wrap.appendChild(textEl);
+    return wrap;
   }
 }
 
@@ -525,22 +588,13 @@ function collectDecorations(
         const leadingMatch = /^(\s*>+\s?)/.exec(text);
         const prefixLen = leadingMatch ? leadingMatch[0].length : 0;
         const stripped = text.slice(prefixLen);
-        const calloutMatch =
-          /^\[!(note|abstract|summary|info|todo|tip|hint|success|check|question|help|warning|caution|important|failure|danger|error|bug|example|quote)\][ \t]*(.*)$/i.exec(
-            stripped,
-          );
+        const calloutMatch = CALLOUT_HEADER_LINE_RE.exec(stripped);
+        let isCalloutHeader = false;
+
         if (calloutMatch) {
+          isCalloutHeader = true;
           const kind = calloutMatch[1].toLowerCase();
-          inCalloutClass =
-            kind === 'tip' || kind === 'hint' || kind === 'success' || kind === 'check'
-              ? 'yd-lp-callout yd-lp-callout-tip'
-              : kind === 'warning' || kind === 'caution' || kind === 'important' || kind === 'question' || kind === 'help'
-                ? 'yd-lp-callout yd-lp-callout-warning'
-                : kind === 'danger' || kind === 'failure' || kind === 'error' || kind === 'bug'
-                  ? 'yd-lp-callout yd-lp-callout-danger'
-                  : kind === 'quote'
-                    ? 'yd-lp-callout yd-lp-callout-quote'
-                    : 'yd-lp-callout';
+          inCalloutClass = classifyCalloutKind(kind).className;
           if (!isActive) {
             items.push({
               from: lineFrom,
@@ -550,17 +604,49 @@ function collectDecorations(
               }),
             });
           }
-        } else if (!isActive && prefixLen > 0) {
-          items.push({
-            from: lineFrom,
-            to: lineFrom + prefixLen,
-            deco: Decoration.replace({}),
-          });
+        } else {
+          // Resolve callout class even if viewport starts mid-callout.
+          if (inCalloutClass === null) {
+            for (let back = line.number - 1; back >= Math.max(1, line.number - 40); back--) {
+              const prevText = view.state.doc.line(back).text;
+              if (!prevText.trimStart().startsWith('>')) break;
+              const pm = /^(\s*>+\s?)/.exec(prevText);
+              const cm = CALLOUT_HEADER_LINE_RE.exec(prevText.slice(pm ? pm[0].length : 0));
+              if (cm) {
+                inCalloutClass = classifyCalloutKind(cm[1]).className;
+                break;
+              }
+            }
+          }
+          if (!isActive && prefixLen > 0) {
+            items.push({
+              from: lineFrom,
+              to: lineFrom + prefixLen,
+              deco: Decoration.replace({}),
+            });
+          }
+        }
+
+        const lineClasses = [inCalloutClass ?? 'yd-lp-quote'];
+        if (inCalloutClass) {
+          const prevIsQuote =
+            !isCalloutHeader &&
+            line.number > 1 &&
+            view.state.doc.line(line.number - 1).text.trimStart().startsWith('>');
+          const nextLineText =
+            line.number < view.state.doc.lines ? view.state.doc.line(line.number + 1).text : '';
+          const nextStartsNewCallout = (() => {
+            if (!nextLineText.trimStart().startsWith('>')) return true;
+            const nm = /^(\s*>+\s?)/.exec(nextLineText);
+            return CALLOUT_HEADER_LINE_RE.test(nextLineText.slice(nm ? nm[0].length : 0));
+          })();
+          if (!prevIsQuote) lineClasses.push('yd-lp-callout-first');
+          if (nextStartsNewCallout) lineClasses.push('yd-lp-callout-last');
         }
         items.push({
           from: lineFrom,
           to: lineFrom,
-          deco: Decoration.line({ class: inCalloutClass ?? 'yd-lp-quote' }),
+          deco: Decoration.line({ class: lineClasses.join(' ') }),
         });
       } else {
         inCalloutClass = null;
@@ -644,8 +730,10 @@ function collectDecorations(
         }
       }
 
-      // Inline decorations (skip code spans safely)
+      // Inline decorations (skip code spans safely; bold/bold-italic only block inner italic, not highlight/wikilink!)
       const inlineCodeSpans: Array<[number, number]> = [];
+      const noItalicSpans: Array<[number, number]> = [];
+      const strikeSpans: Array<[number, number]> = [];
       const codeRe = /`([^`\n]+)`/g;
       let cm: RegExpExecArray | null;
       while ((cm = codeRe.exec(text)) !== null) {
@@ -661,6 +749,10 @@ function collectDecorations(
 
       const inInlineCode = (abs: number) =>
         inlineCodeSpans.some(([a, b]) => abs >= a && abs < b);
+      const inNoItalic = (abs: number) =>
+        noItalicSpans.some(([a, b]) => abs >= a && abs < b);
+      const overlapsStrike = (s: number, e: number) =>
+        strikeSpans.some(([a, b]) => Math.max(s, a) < Math.min(e, b));
 
       // Standard Markdown images: ![alt](https://...) or ![alt](./local.png)
       // Handles standalone, indented inside list items, and inline images.
@@ -778,7 +870,7 @@ function collectDecorations(
         const s = lineFrom + bim.index;
         const e = s + bim[0].length;
         if (inInlineCode(s)) continue;
-        inlineCodeSpans.push([s, e]);
+        noItalicSpans.push([s, e]);
         if (!isActive) {
           items.push({ from: s, to: s + 3, deco: Decoration.replace({}) });
           items.push({ from: e - 3, to: e, deco: Decoration.replace({}) });
@@ -786,14 +878,14 @@ function collectDecorations(
         items.push({ from: s + 3, to: e - 3, deco: Decoration.mark({ class: 'yd-lp-strong yd-lp-em' }) });
       }
 
-      // Bold **...**
+      // Bold **...** (keeps inner ==highlight==, [[wikilink]], `code`, [link](url) parsable)
       const boldRe = /\*\*([^*\n]+)\*\*/g;
       let bm: RegExpExecArray | null;
       while ((bm = boldRe.exec(text)) !== null) {
         const s = lineFrom + bm.index;
         const e = s + bm[0].length;
-        if (inInlineCode(s)) continue;
-        inlineCodeSpans.push([s, e]);
+        if (inInlineCode(s) || inNoItalic(s)) continue;
+        noItalicSpans.push([s, e]);
         if (!isActive) {
           items.push({ from: s, to: s + 2, deco: Decoration.replace({}) });
           items.push({ from: e - 2, to: e, deco: Decoration.replace({}) });
@@ -801,13 +893,13 @@ function collectDecorations(
         items.push({ from: s + 2, to: e - 2, deco: Decoration.mark({ class: 'yd-lp-strong' }) });
       }
 
-      // Italic `*...*` or `_..._` (skip snake_case)
+      // Italic `*...*` or `_..._` (skip snake_case and bold spans)
       const italicRe = /(?<![*\w])(\*([^*\s][^*\n]*?)\*|_([^_\s][^_\n]*?)_)(?![*\w])/g;
       let itm: RegExpExecArray | null;
       while ((itm = italicRe.exec(text)) !== null) {
         const s = lineFrom + itm.index;
         const e = s + itm[0].length;
-        if (inInlineCode(s)) continue;
+        if (inInlineCode(s) || inNoItalic(s)) continue;
         if (!isActive) {
           items.push({ from: s, to: s + 1, deco: Decoration.replace({}) });
           items.push({ from: e - 1, to: e, deco: Decoration.replace({}) });
@@ -836,7 +928,7 @@ function collectDecorations(
         const s = lineFrom + sm.index;
         const e = s + sm[0].length;
         if (inInlineCode(s)) continue;
-        inlineCodeSpans.push([s, e]);
+        strikeSpans.push([s, e]);
         if (!isActive) {
           items.push({ from: s, to: s + 2, deco: Decoration.replace({}) });
           items.push({ from: e - 2, to: e, deco: Decoration.replace({}) });
@@ -844,13 +936,13 @@ function collectDecorations(
         items.push({ from: s + 2, to: e - 2, deco: Decoration.mark({ class: 'yd-lp-strike' }) });
       }
 
-      // Subscript `~...~` & Superscript `^...^`
+      // Subscript `~...~` & Superscript `^...^` (skip inside ~~strikethrough~~)
       const subRe = /(?<!~)~([^~\s][^~\n]*)~(?!~)/g;
       let subm: RegExpExecArray | null;
       while ((subm = subRe.exec(text)) !== null) {
         const s = lineFrom + subm.index;
         const e = s + subm[0].length;
-        if (inInlineCode(s)) continue;
+        if (inInlineCode(s) || overlapsStrike(s, e)) continue;
         if (!isActive) {
           items.push({ from: s, to: s + 1, deco: Decoration.replace({}) });
           items.push({ from: e - 1, to: e, deco: Decoration.replace({}) });
@@ -931,17 +1023,28 @@ function collectDecorations(
     }
   }
 
-  // RangeSetBuilder requires sorted ranges; sort strictly and drop overlapping replace ranges.
-  items.sort((a, b) => a.from - b.from || a.to - b.to);
+  // RangeSetBuilder strictly requires sorting by (from, startSide, to, endSide).
+  const docLen = view.state.doc.length;
+  const safeItems = items.filter((it) => it.from >= 0 && it.to <= docLen && it.from <= it.to);
+  safeItems.sort(
+    (a, b) =>
+      a.from - b.from ||
+      a.deco.startSide - b.deco.startSide ||
+      a.to - b.to ||
+      a.deco.endSide - b.deco.endSide,
+  );
   const builder = new RangeSetBuilder<Decoration>();
   let lastReplaceEnd = -1;
-  for (const it of items) {
-    const isLine = it.deco.spec && 'attributes' in it.deco.spec && it.from === it.to;
+  for (const it of safeItems) {
+    const isLine =
+      it.from === it.to && it.deco.startSide < 0 && it.deco.spec && 'attributes' in it.deco.spec;
     if (isLine) {
       builder.add(it.from, it.to, it.deco);
       continue;
     }
-    const isReplace = Boolean(it.deco.spec && 'widget' in it.deco.spec) || (it.deco.spec && !('class' in it.deco.spec));
+    const isReplace =
+      Boolean(it.deco.spec && 'widget' in it.deco.spec) ||
+      Boolean(it.deco.spec && !('class' in it.deco.spec));
     if (isReplace) {
       if (it.from < lastReplaceEnd) continue;
       lastReplaceEnd = it.to;

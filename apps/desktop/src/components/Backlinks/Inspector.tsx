@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { AlertTriangle, Link2, List, Network, Plus, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { AlertTriangle, Link2, Network, Plus, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { t } from '../../i18n';
 import type { PropertyValue } from '../../lib/types';
 import { useAppStore } from '../../store/useAppStore';
@@ -9,7 +9,8 @@ export function Inspector() {
   const lang = useAppStore((s) => s.settings.language);
   const note = useAppStore((s) => s.activeNote);
   const inspectorWidth = useAppStore((s) => s.inspectorWidth);
-  const tab = useAppStore((s) => s.inspectorTab);
+  const tabRaw = useAppStore((s) => s.inspectorTab);
+  const tab = tabRaw === 'outline' ? 'backlinks' : tabRaw;
   const setTab = useAppStore((s) => s.setInspectorTab);
   const openNote = useAppStore((s) => s.openNote);
   const patchFrontmatter = useAppStore((s) => s.patchActiveFrontmatter);
@@ -40,7 +41,6 @@ export function Inspector() {
           [
             { id: 'backlinks', label: t(lang, 'backlinks'), icon: Link2 },
             { id: 'graph', label: t(lang, 'graph'), icon: Network },
-            { id: 'outline', label: t(lang, 'outline'), icon: List },
             { id: 'props', label: t(lang, 'properties'), icon: SlidersHorizontal },
           ] as const
         ).map((item) => {
@@ -86,25 +86,6 @@ export function Inspector() {
                 <div className="mt-1 text-[11px] text-[var(--text-muted)] line-clamp-2">
                   {bl.context}
                 </div>
-              </button>
-            ))
-          ))}
-
-        {tab === 'outline' &&
-          (note.headings.length === 0 ? (
-            <div className="text-xs text-[var(--text-muted)] py-4 text-center">
-              {t(lang, 'noOutline')}
-            </div>
-          ) : (
-            note.headings.map((h, i) => (
-              <button
-                key={`${h.text}-${i}`}
-                type="button"
-                onClick={() => void openNote(note.relPath, h.text)}
-                style={{ paddingLeft: 6 + (h.level - 1) * 12 }}
-                className="w-full text-left py-1 pr-2 rounded text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] truncate cursor-pointer"
-              >
-                {h.text}
               </button>
             ))
           ))}

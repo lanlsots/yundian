@@ -267,6 +267,7 @@ class MermaidWidget extends WidgetType {
         copyBtn.textContent = '已复制';
         copyBtn.classList.add('copied');
         window.setTimeout(() => {
+          if (!copyBtn.isConnected) return;
           copyBtn.textContent = '复制';
           copyBtn.classList.remove('copied');
         }, 1400);
@@ -288,14 +289,21 @@ class MermaidWidget extends WidgetType {
     const isDark = this.themeKey === 'dark';
     getMermaid(isDark)
       .then(async (mermaid) => {
+        if (!card.isConnected) return;
         try {
           const { svg } = await mermaid.render(id, this.source);
+          if (!card.isConnected) {
+            document.getElementById(`d${id}`)?.remove();
+            document.getElementById(id)?.remove();
+            return;
+          }
           body.innerHTML = svg;
           view.requestMeasure();
         } catch (err) {
           // Clean up any stray error container Mermaid injects into body.
           document.getElementById(`d${id}`)?.remove();
           document.getElementById(id)?.remove();
+          if (!card.isConnected) return;
           body.textContent = '';
           const msg = document.createElement('div');
           msg.className = 'yd-rich-error';
@@ -305,6 +313,7 @@ class MermaidWidget extends WidgetType {
         }
       })
       .catch((err) => {
+        if (!card.isConnected) return;
         body.textContent = `图表引擎加载失败：${String(err)}`;
       });
 
@@ -630,10 +639,18 @@ function buildRichBlockDecorations(
     });
   }
 
-  items.sort((a, b) => a.from - b.from || a.to - b.to);
+  const docLen = docText.length;
+  const safeItems = items.filter((it) => it.from >= 0 && it.to <= docLen && it.from <= it.to);
+  safeItems.sort(
+    (a, b) =>
+      a.from - b.from ||
+      a.deco.startSide - b.deco.startSide ||
+      a.to - b.to ||
+      a.deco.endSide - b.deco.endSide,
+  );
   const builder = new RangeSetBuilder<Decoration>();
   let lastEnd = -1;
-  for (const it of items) {
+  for (const it of safeItems) {
     if (it.from < lastEnd) continue;
     lastEnd = it.to;
     builder.add(it.from, it.to, it.deco);

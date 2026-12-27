@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Columns3, ExternalLink, Filter, Plus, RefreshCw, Search, SlidersHorizontal, Table2, X } from 'lucide-react';
+import { CalendarDays, Columns3, ExternalLink, Filter, LayoutGrid, Plus, RefreshCw, Search, SlidersHorizontal, Table2, X } from 'lucide-react';
 import { t } from '../../i18n';
 import { api } from '../../lib/ipc';
 import {
@@ -11,6 +11,8 @@ import {
   type PropertyValue,
 } from '../../lib/types';
 import { useAppStore } from '../../store/useAppStore';
+import { CalendarView } from './CalendarView';
+import { GalleryView } from './GalleryView';
 import { KanbanView } from './KanbanView';
 import { SchemaModal } from './SchemaModal';
 import { TableView } from './TableView';
@@ -257,7 +259,15 @@ export function DatabaseView({ dbRelPath, compact = false, onOpenFull }: Databas
                       : 'text-[var(--text-secondary)] border border-transparent hover:text-[var(--text-primary)]'
                   }`}
                 >
-                  {v.type === 'table' ? <Table2 size={12} /> : <Columns3 size={12} />}
+                  {v.type === 'table' ? (
+                    <Table2 size={12} />
+                  ) : v.type === 'kanban' ? (
+                    <Columns3 size={12} />
+                  ) : v.type === 'gallery' ? (
+                    <LayoutGrid size={12} />
+                  ) : (
+                    <CalendarDays size={12} />
+                  )}
                   <span>{v.name}</span>
                 </button>
               );
@@ -471,6 +481,35 @@ export function DatabaseView({ dbRelPath, compact = false, onOpenFull }: Databas
               void handleCreateRow(title, init);
             }}
             onOpenNote={(rel) => void openNote(rel)}
+          />
+        </div>
+      ) : data.view.type === 'gallery' ? (
+        <div className={compact ? 'p-2' : 'flex-1 min-h-0 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] overflow-hidden'}>
+          <GalleryView
+            rows={filteredRows}
+            spec={data.spec}
+            view={data.view}
+            lang={lang}
+            onOpenNote={(rel) => void openNote(rel)}
+            onDeleteRow={(rel) => void deleteFile(rel)}
+            onCreateRow={() => setAddingRow(true)}
+          />
+        </div>
+      ) : data.view.type === 'calendar' ? (
+        <div className={compact ? 'p-2' : 'flex-1 min-h-0 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden'}>
+          <CalendarView
+            rows={filteredRows}
+            spec={data.spec}
+            view={data.view}
+            lang={lang}
+            onOpenNote={(rel) => void openNote(rel)}
+            onCreateDatedRow={(dateKey, dateField) => {
+              const init: Record<string, PropertyValue> = {};
+              if (dateField) {
+                init[dateField] = { type: 'date', value: dateKey };
+              }
+              void handleCreateRow(`${dateKey}`, init);
+            }}
           />
         </div>
       ) : (

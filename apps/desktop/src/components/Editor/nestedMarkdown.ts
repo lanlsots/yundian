@@ -172,6 +172,7 @@ function createCopyButton(rawText: string, label = '复制'): HTMLButtonElement 
       btn.textContent = '已复制';
       btn.classList.add('copied');
       window.setTimeout(() => {
+        if (!btn.isConnected) return;
         btn.textContent = label;
         btn.classList.remove('copied');
       }, 1400);
@@ -343,24 +344,31 @@ export function renderMarkdownToDom(
         qLines.push(lines[i].text.replace(/^\s*>\s?/, ''));
         i++;
       }
-      const cm = /^\[!(note|tip|warning|danger|info|important|caution|quote)\]\s*(.*)$/i.exec(
-        qLines[0] ?? '',
-      );
+      const cm =
+        /^\[!(note|abstract|summary|info|todo|tip|hint|success|check|question|help|warning|caution|important|failure|danger|error|bug|example|quote)\]\s*(.*)$/i.exec(
+          qLines[0] ?? '',
+        );
       const box = document.createElement('div');
       if (cm) {
         const kind = cm[1].toLowerCase();
-        box.className = `yd-md-nested-callout yd-md-callout-${
-          kind === 'tip'
-            ? 'tip'
-            : kind === 'warning' || kind === 'caution' || kind === 'important'
-              ? 'warning'
-              : kind === 'danger'
-                ? 'danger'
-                : 'note'
-        }`;
+        const family =
+          kind === 'info' || kind === 'abstract' || kind === 'summary'
+            ? 'info'
+            : kind === 'tip' || kind === 'hint' || kind === 'success' || kind === 'check'
+              ? 'tip'
+              : kind === 'warning' || kind === 'caution' || kind === 'important' || kind === 'question' || kind === 'help'
+                ? 'warning'
+                : kind === 'danger' || kind === 'failure' || kind === 'error' || kind === 'bug'
+                  ? 'danger'
+                  : kind === 'example'
+                    ? 'example'
+                    : kind === 'quote'
+                      ? 'quote'
+                      : 'note';
+        box.className = `yd-md-nested-callout yd-md-callout-${family}`;
         const title = document.createElement('div');
-        title.className = 'yd-md-nested-callout-title';
-        title.textContent = cm[2] || kind.toUpperCase();
+        title.className = `yd-md-nested-callout-title yd-lp-callout-title-${family}`;
+        title.textContent = cm[2].trim() || kind.toUpperCase();
         box.appendChild(title);
         if (qLines.length > 1) {
           const inner = document.createElement('div');

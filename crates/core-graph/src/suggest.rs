@@ -6,6 +6,8 @@ use core_model::{
 };
 use core_parser::parse_markdown;
 
+use crate::semantic::SemanticIndex;
+
 /// Generates deterministic, explainable link suggestions + UTF-8 safe unlinked mentions for `target_rel`.
 pub(crate) fn compute_suggestions(
     notes: &[RawGraphNote],
@@ -60,6 +62,17 @@ pub(crate) fn compute_suggestions(
     let target_tags: HashSet<&str> = target.tags.iter().map(String::as_str).collect();
     let target_rels = rel_targets.get(&target.id);
 
+    // Local TF-IDF cosine similarity catches unlinked notes even with zero shared tags/neighbors.
+    let semantic_map: HashMap<i64, (f64, Vec<String>)> = if notes.len() <= 600 {
+        SemanticIndex::build(notes)
+            .top_matches(target.id, target_nbrs, 0.14, (limit * 2).max(16))
+            .into_iter()
+            .map(|m| (m.note_id, (m.score, m.shared_terms)))
+            .collect()
+    } else {
+        HashMap::new()
+    };
+
     let mut similar: Vec<GraphSuggestion> = Vec::new();
     for cand in notes {
         if cand.id == target.id {
@@ -101,16 +114,25 @@ pub(crate) fn compute_suggestions(
         };
         let rel_score = 0.8 * (shared_rel_cnt as f64);
 
-        let total = aa_score + tag_score + rel_score;
+        let (sem_sim, sem_terms) = semantic_map
+            .get(&cand.id)
+            .cloned()
+            .unwrap_or((0.0, Vec::new()));
+        let sem_score = if sem_sim >= 0.14 { sem_sim * 2.2 } else { 0.0 };
+
+        let total = aa_score + tag_score + rel_score + sem_score;
         if total < 0.25 {
             continue;
         }
 
         let active_signals = usize::from(aa_score > 0.0)
             + usize::from(tag_score > 0.0)
-            + usize::from(rel_score > 0.0);
+            + usize::from(rel_score > 0.0)
+            + usize::from(sem_score > 0.0);
         let kind = if active_signals >= 2 {
             GraphSuggestionKind::Hybrid
+        } else if sem_score > 0.0 {
+            GraphSuggestionKind::Semantic
         } else if aa_score > 0.0 {
             GraphSuggestionKind::CoCitation
         } else if rel_score > 0.0 {
@@ -147,6 +169,14 @@ pub(crate) fn compute_suggestions(
         }
         if shared_rel_cnt > 0 {
             reasons.push(format!("共享 {shared_rel_cnt} 个结构关系目标"));
+        }
+        if sem_score > 0.0 {
+            let terms_txt = if sem_terms.is_empty() {
+                String::new()
+            } else {
+                format!("（{}）", sem_terms.join("、"))
+            };
+            reasons.push(format!("语义相似 {:.0}%{}", sem_sim * 100.0, terms_txt));
         }
 
         similar.push(GraphSuggestion {

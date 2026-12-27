@@ -97,6 +97,7 @@ impl SearchEngine for SqliteFts5Search<'_> {
                         score,
                         snippet,
                         match_ranges,
+                        matched_heading: None,
                     },
                 );
             }
@@ -144,6 +145,7 @@ impl SearchEngine for SqliteFts5Search<'_> {
                         score,
                         snippet,
                         match_ranges,
+                        matched_heading: None,
                     },
                 );
             }
@@ -157,7 +159,32 @@ impl SearchEngine for SqliteFts5Search<'_> {
                 .then_with(|| a.rel_path.cmp(&b.rel_path))
         });
         hits.truncate(limit);
+        if !pq.terms.is_empty() && !hits.is_empty() {
+            attach_matched_headings(self.store, &mut hits, &pq.terms);
+        }
         Ok(hits)
+    }
+}
+
+fn attach_matched_headings(store: &IndexStore, hits: &mut [SearchHit], terms: &[String]) {
+    let lower_terms: Vec<String> = terms.iter().map(|t| t.to_lowercase()).collect();
+    let Ok(mut stmt) = store
+        .conn()
+        .prepare("SELECT text FROM headings WHERE note_id = ?1 ORDER BY byte_start ASC LIMIT 64")
+    else {
+        return;
+    };
+    for hit in hits {
+        let Ok(rows) = stmt.query_map([hit.note_id], |r| r.get::<_, String>(0)) else {
+            continue;
+        };
+        for h in rows.flatten() {
+            let hl = h.to_lowercase();
+            if lower_terms.iter().any(|t| hl.contains(t)) {
+                hit.matched_heading = Some(h);
+                break;
+            }
+        }
     }
 }
 

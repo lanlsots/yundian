@@ -547,6 +547,8 @@ fn default_asc() -> SortDir {
 pub enum ViewType {
     Table,
     Kanban,
+    Gallery,
+    Calendar,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -561,6 +563,8 @@ pub struct ViewSpec {
     pub column_widths: BTreeMap<String, u32>,
     #[serde(default)]
     pub group_by: Option<String>,
+    #[serde(default)]
+    pub date_field: Option<String>,
     #[serde(default)]
     pub card_fields: Vec<String>,
     #[serde(default)]
@@ -649,6 +653,8 @@ pub struct SearchHit {
     pub score: f64,
     pub snippet: String,
     pub match_ranges: Vec<Span>,
+    #[serde(default)]
+    pub matched_heading: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

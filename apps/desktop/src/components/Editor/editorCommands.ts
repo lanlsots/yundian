@@ -1,4 +1,4 @@
-import { startCompletion } from '@codemirror/autocomplete';
+import { completionStatus, startCompletion } from '@codemirror/autocomplete';
 import { redo, undo } from '@codemirror/commands';
 import type { EditorState, TransactionSpec } from '@codemirror/state';
 import { EditorSelection } from '@codemirror/state';
@@ -720,4 +720,159 @@ export function runUndo(view: EditorView) {
 export function runRedo(view: EditorView) {
   redo(view);
   view.focus();
+}
+
+const CALLOUT_HEADER_RE =
+  /^(\s*>+\s*)(\[![a-zA-Z]+\])([ \t]*)(.*)$/;
+const CALLOUT_PLACEHOLDERS = new Set(['在这里输入内容', 'Write details here']);
+
+/**
+ * Smart Enter handler for Markdown notes:
+ * - Pressing Enter on a callout header (even while the default title is still selected)
+ *   preserves the title and moves cleanly into the callout body instead of deleting the title.
+ * - Continues non-empty callout/blockquote (`> `), bullet (`- `), ordered (`N. `), and task (`- [ ] `) lines.
+ * - Clears empty continuation markers to exit the block cleanly.
+ * Returns `null` when default CodeMirror Enter behavior should run.
+ */
+export function buildSmartEnterSpec(state: EditorState): TransactionSpec | null {
+  const sel = state.selection.main;
+  const doc = state.doc;
+  const line = doc.lineAt(sel.head);
+  const startLine = doc.lineAt(sel.from);
+
+  // Only intervene on single-line selections/cursors.
+  if (startLine.number !== line.number) return null;
+
+  // 1. Callout header line: `> [!warning] 注意`
+  const chm = CALLOUT_HEADER_RE.exec(line.text);
+  if (chm) {
+    const prefix = chm[1];
+    const titleStart = line.from + prefix.length + chm[2].length + chm[3].length;
+    // Only act if caret/selection is after `[!kind]` (including auto-selected title placeholder).
+    if (sel.from >= titleStart) {
+      if (line.number < doc.lines) {
+        const nextLine = doc.line(line.number + 1);
+        const qbm = /^(\s*>+\s?)(.*)$/.exec(nextLine.text);
+        if (qbm && CALLOUT_PLACEHOLDERS.has(qbm[2].trim())) {
+          const bodyTextStart = nextLine.from + qbm[1].length + qbm[2].indexOf(qbm[2].trim());
+          const bodyTextEnd = bodyTextStart + qbm[2].trim().length;
+          return {
+            selection: EditorSelection.range(bodyTextStart, bodyTextEnd),
+            scrollIntoView: true,
+          };
+        }
+      }
+      const insert = `\n${prefix}`;
+      return {
+        changes: { from: line.to, to: line.to, insert },
+        selection: EditorSelection.cursor(line.to + insert.length),
+        scrollIntoView: true,
+      };
+    }
+  }
+
+  // Remaining continuations apply only when selection is collapsed.
+  if (!sel.empty) return null;
+
+  const beforeCursor = line.text.slice(0, sel.head - line.from);
+
+  // 2. Empty blockquote / callout body line -> exit cleanly.
+  if (/^\s*>+\s*$/.test(line.text)) {
+    return {
+      changes: { from: line.from, to: line.to, insert: '' },
+      selection: EditorSelection.cursor(line.from),
+      scrollIntoView: true,
+    };
+  }
+
+  // 3. Non-empty blockquote / callout body line -> continue `> `.
+  const qm = /^(\s*>+\s?)/.exec(line.text);
+  if (qm && sel.head >= line.from + qm[1].length) {
+    const insert = `\n${qm[1]}`;
+    return {
+      changes: { from: sel.from, to: sel.to, insert },
+      selection: EditorSelection.cursor(sel.from + insert.length),
+      scrollIntoView: true,
+    };
+  }
+
+  // 4. Task list item: `- [ ] text` or `1. [x] text`
+  const tm = /^(\s*)([-*+]|\d+\.)(\s+)\[[ xX]\](\s+)(.*)$/.exec(line.text);
+  if (tm) {
+    const indent = tm[1];
+    const marker = tm[2];
+    const body = tm[5];
+    if (body.trim().length === 0 && beforeCursor.length >= line.text.length - body.length) {
+      return {
+        changes: { from: line.from, to: line.to, insert: '' },
+        selection: EditorSelection.cursor(line.from),
+        scrollIntoView: true,
+      };
+    }
+    const markerLen = line.text.length - body.length;
+    if (sel.head >= line.from + markerLen) {
+      const nextMarker = /^\d+\.$/.test(marker) ? `${Number.parseInt(marker, 10) + 1}.` : marker;
+      const insert = `\n${indent}${nextMarker}${tm[3]}[ ] `;
+      return {
+        changes: { from: sel.from, to: sel.to, insert },
+        selection: EditorSelection.cursor(sel.from + insert.length),
+        scrollIntoView: true,
+      };
+    }
+  }
+
+  // 5. Bullet list item: `- text`, `* text`, `+ text`
+  const bm = /^(\s*)([-*+])(\s+)(.*)$/.exec(line.text);
+  if (bm) {
+    const body = bm[4];
+    const markerLen = bm[1].length + bm[2].length + bm[3].length;
+    if (body.trim().length === 0 && sel.head >= line.from + markerLen) {
+      return {
+        changes: { from: line.from, to: line.to, insert: '' },
+        selection: EditorSelection.cursor(line.from),
+        scrollIntoView: true,
+      };
+    }
+    if (sel.head >= line.from + markerLen) {
+      const insert = `\n${bm[1]}${bm[2]}${bm[3]}`;
+      return {
+        changes: { from: sel.from, to: sel.to, insert },
+        selection: EditorSelection.cursor(sel.from + insert.length),
+        scrollIntoView: true,
+      };
+    }
+  }
+
+  // 6. Ordered list item: `1. text`
+  const om = /^(\s*)(\d+)\.(\s+)(.*)$/.exec(line.text);
+  if (om) {
+    const body = om[4];
+    const markerLen = om[1].length + om[2].length + 1 + om[3].length;
+    if (body.trim().length === 0 && sel.head >= line.from + markerLen) {
+      return {
+        changes: { from: line.from, to: line.to, insert: '' },
+        selection: EditorSelection.cursor(line.from),
+        scrollIntoView: true,
+      };
+    }
+    if (sel.head >= line.from + markerLen) {
+      const nextNum = Number.parseInt(om[2], 10) + 1;
+      const insert = `\n${om[1]}${nextNum}.${om[3]}`;
+      return {
+        changes: { from: sel.from, to: sel.to, insert },
+        selection: EditorSelection.cursor(sel.from + insert.length),
+        scrollIntoView: true,
+      };
+    }
+  }
+
+  return null;
+}
+
+export function runSmartEnter(view: EditorView): boolean {
+  if (completionStatus(view.state) === 'active') return false;
+  const spec = buildSmartEnterSpec(view.state);
+  if (!spec) return false;
+  view.dispatch(spec);
+  return true;
 }

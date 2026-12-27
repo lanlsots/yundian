@@ -232,7 +232,7 @@ export function CommandPalette({ onNewNote, onNewDb }: CommandPaletteProps) {
         key: `hit:${h.rel_path}`,
         run: () => {
           setOpen(false);
-          void openNote(h.rel_path);
+          void openNote(h.rel_path, h.matched_heading ?? undefined);
         },
       }));
 
@@ -411,6 +411,11 @@ export function CommandPalette({ onNewNote, onNewDb }: CommandPaletteProps) {
                     <span className="truncate">
                       <HighlightedSnippet text={h.title} query={query} />
                     </span>
+                    {h.matched_heading && (
+                      <span className="shrink-0 rounded bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10.5px] font-normal text-[var(--accent)] truncate max-w-[160px]">
+                        # {h.matched_heading}
+                      </span>
+                    )}
                   </span>
                   <span className="text-[10.5px] text-[var(--text-muted)] font-mono shrink-0">
                     {h.rel_path}

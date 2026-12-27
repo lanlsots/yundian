@@ -89,6 +89,7 @@ pub fn run() {
             commands::standalone_save,
             commands::dialog_pick_markdown_file,
             commands::dialog_save_html,
+            commands::dialog_save_file,
             commands::file_assoc_status,
             commands::file_assoc_register,
             commands::asset_save_clipboard,

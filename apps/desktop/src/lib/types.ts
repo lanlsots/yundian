@@ -72,6 +72,7 @@ export interface TreeNode {
   name: string;
   rel_path: string;
   kind: 'folder' | 'note' | 'database';
+  mtime_ms?: number;
   children: TreeNode[];
 }
 
@@ -166,10 +167,11 @@ export type FilterExpr =
 export interface ViewSpec {
   id: string;
   name: string;
-  type: 'table' | 'kanban';
+  type: 'table' | 'kanban' | 'gallery' | 'calendar';
   columns: string[];
   column_widths: Record<string, number>;
   group_by?: string | null;
+  date_field?: string | null;
   card_fields: string[];
   sorts: SortSpec[];
   filters: FilterExpr[];
@@ -247,6 +249,7 @@ export interface SearchHit {
   score: number;
   snippet: string;
   match_ranges: Span[];
+  matched_heading?: string | null;
 }
 
 export interface OpenTab {
@@ -256,7 +259,7 @@ export interface OpenTab {
   title: string;
 }
 
-export type GraphEdgeKind = 'wikilink' | 'embed' | 'relation' | 'tag' | 'unresolved';
+export type GraphEdgeKind = 'wikilink' | 'embed' | 'relation' | 'tag' | 'unresolved' | 'semantic';
 export type GraphNodeKind = 'note' | 'ghost' | 'tag';
 export type GraphWeightMode = 'pagerank' | 'in_degree' | 'betweenness';
 export type GraphLayoutMode = 'cluster_force' | 'radial_ego' | 'layered_dag' | 'path_explorer';
@@ -386,7 +389,7 @@ export interface GraphSuggestion {
   title: string;
   stem: string;
   score: number;
-  kind: 'co_citation' | 'shared_tags' | 'shared_relations' | 'hybrid';
+  kind: 'co_citation' | 'shared_tags' | 'shared_relations' | 'semantic' | 'hybrid';
   reason: string;
   shared_neighbors: string[];
   shared_tags: string[];
@@ -435,6 +438,16 @@ export interface HealthAmbiguousItem {
   rel_paths: string[];
 }
 
+export interface EvolutionAction {
+  action_kind: 'link_semantic' | 'create_ghost' | 'open_dead_end' | string;
+  priority: number;
+  estimated_gain: number;
+  src_rel_path?: string | null;
+  target_rel_path?: string | null;
+  target_title: string;
+  reason: string;
+}
+
 export interface GraphHealthReport {
   orphans: HealthOrphanItem[];
   dead_ends: HealthDeadEndItem[];
@@ -443,6 +456,12 @@ export interface GraphHealthReport {
   total_notes: number;
   total_links: number;
   density: number;
+  health_score?: number;
+  connectivity_score?: number;
+  cohesion_score?: number;
+  ghost_score?: number;
+  metadata_score?: number;
+  recommended_actions?: EvolutionAction[];
 }
 
 export interface GraphViewPreset {

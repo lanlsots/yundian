@@ -469,6 +469,54 @@ pub async fn dialog_save_html(
 }
 
 #[tauri::command]
+pub async fn dialog_save_file(
+    default_name: String,
+    base64_data: String,
+    ext: String,
+    app: AppHandle,
+) -> ApiResult<Option<String>> {
+    use base64::Engine as _;
+    let safe_ext = ext.trim().trim_start_matches('.').to_ascii_lowercase();
+    if !matches!(safe_ext.as_str(), "svg" | "png" | "html" | "md") {
+        return Err(ApiError::simple(
+            "validation",
+            format!("不支持的导出格式：{safe_ext}"),
+        ));
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(base64_data.trim())
+        .map_err(|e| ApiError::simple("validation", format!("无效的导出数据：{e}")))?;
+    if bytes.len() > 20 * 1024 * 1024 {
+        return Err(ApiError::simple("validation", "导出文件超过 20 MB 上限"));
+    }
+    let safe_name: String = default_name
+        .chars()
+        .map(|c| match c {
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' | '\0'..='\x1f' => '_',
+            _ => c,
+        })
+        .collect();
+    let label = safe_ext.to_ascii_uppercase();
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.dialog()
+        .file()
+        .add_filter(label, &[safe_ext.as_str()])
+        .set_file_name(&safe_name)
+        .save_file(move |file| {
+            let _ = tx.send(file.map(|p| p.to_string()));
+        });
+    let picked = rx
+        .recv()
+        .map_err(|e| ApiError::simple("dialog", e.to_string()))?;
+    if let Some(dest) = picked {
+        let path = std::path::PathBuf::from(&dest);
+        std::fs::write(&path, &bytes).map_err(|e| ApiError::simple("io", e.to_string()))?;
+        return Ok(Some(dest));
+    }
+    Ok(None)
+}
+
+#[tauri::command]
 pub fn file_assoc_status(state: State<'_, AppState>) -> FileAssocStatusDto {
     state.service.file_assoc_status()
 }

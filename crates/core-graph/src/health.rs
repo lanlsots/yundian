@@ -2,11 +2,12 @@ use std::collections::HashMap;
 
 use core_index::{RawGraphLink, RawGraphNote, RawGraphRelation};
 use core_model::{
-    EdgeContextRef, GraphEdgeKind, GraphHealthReport, HealthAmbiguousItem, HealthDeadEndItem,
-    HealthGhostItem, HealthOrphanItem,
+    EdgeContextRef, EvolutionAction, GraphEdgeKind, GraphHealthReport, HealthAmbiguousItem,
+    HealthDeadEndItem, HealthGhostItem, HealthOrphanItem,
 };
 
 use crate::safe_excerpt;
+use crate::semantic::SemanticIndex;
 
 pub(crate) fn compute_health(
     notes: &[RawGraphNote],
@@ -153,6 +154,97 @@ pub(crate) fn compute_health(
         0.0
     };
 
+    // Measurable 0-100 Knowledge Health Score across 4 orthogonal dimensions.
+    let (connectivity_score, cohesion_score, ghost_score, metadata_score, health_score) =
+        if total_notes == 0 {
+            (0, 0, 0, 0, 0)
+        } else {
+            let conn = ((1.0 - (orphans.len() as f64 / total_notes as f64)).clamp(0.0, 1.0) * 100.0)
+                .round() as u8;
+            let avg_deg = resolved_edges as f64 / total_notes as f64;
+            let coh = ((avg_deg / 2.5).clamp(0.0, 1.0) * 100.0).round() as u8;
+            let gh = ((1.0 - (ghosts.len() as f64 / (total_notes as f64 * 0.5).max(1.0)))
+                .clamp(0.0, 1.0)
+                * 100.0)
+                .round() as u8;
+            let tagged_count = notes.iter().filter(|n| !n.tags.is_empty()).count();
+            let meta =
+                ((tagged_count as f64 / total_notes as f64).clamp(0.0, 1.0) * 100.0).round() as u8;
+            let total =
+                (conn as f64 * 0.35 + coh as f64 * 0.25 + gh as f64 * 0.20 + meta as f64 * 0.20)
+                    .round()
+                    .clamp(0.0, 100.0) as u8;
+            (conn, coh, gh, meta, total)
+        };
+
+    // Rank highest-ROI evolution actions using local TF-IDF semantic index.
+    let mut recommended_actions: Vec<EvolutionAction> = Vec::new();
+    let sem_idx = if !orphans.is_empty() && notes.len() <= 600 {
+        Some(SemanticIndex::build(notes))
+    } else {
+        None
+    };
+    if let Some(ref sem) = sem_idx {
+        for orphan in orphans.iter().take(4) {
+            let Some(onote) = notes.iter().find(|n| n.rel_path == orphan.rel_path) else {
+                continue;
+            };
+            if let Some(best) = sem.top_matches(onote.id, None, 0.14, 1).into_iter().next()
+                && let Some(target) = note_by_id.get(&best.note_id)
+            {
+                let terms_hint = if best.shared_terms.is_empty() {
+                    String::new()
+                } else {
+                    format!(" · 主题词：{}", best.shared_terms.join("、"))
+                };
+                recommended_actions.push(EvolutionAction {
+                    action_kind: "link_semantic".into(),
+                    priority: 1,
+                    estimated_gain: 4,
+                    src_rel_path: Some(onote.rel_path.clone()),
+                    target_rel_path: Some(target.rel_path.clone()),
+                    target_title: target.title.clone(),
+                    reason: format!(
+                        "孤岛「{}」与「{}」语义相似 {:.0}%{}",
+                        onote.title,
+                        target.title,
+                        best.score * 100.0,
+                        terms_hint
+                    ),
+                });
+            }
+        }
+    }
+    for ghost in ghosts.iter().take(3) {
+        recommended_actions.push(EvolutionAction {
+            action_kind: "create_ghost".into(),
+            priority: 2,
+            estimated_gain: 3,
+            src_rel_path: ghost.sources.first().map(|s| s.src_rel_path.clone()),
+            target_rel_path: None,
+            target_title: ghost.display_name.clone(),
+            reason: format!(
+                "高频未建概念「{}」被引用 {} 次，创建词条可消除断链",
+                ghost.display_name, ghost.mention_count
+            ),
+        });
+    }
+    for de in dead_ends.iter().take(2) {
+        recommended_actions.push(EvolutionAction {
+            action_kind: "open_dead_end".into(),
+            priority: 3,
+            estimated_gain: 2,
+            src_rel_path: Some(de.rel_path.clone()),
+            target_rel_path: None,
+            target_title: de.title.clone(),
+            reason: format!(
+                "被引用 {} 次但无出链，补充延伸双链可打通知识枢纽",
+                de.in_degree
+            ),
+        });
+    }
+    recommended_actions.truncate(8);
+
     GraphHealthReport {
         orphans,
         dead_ends,
@@ -161,5 +253,11 @@ pub(crate) fn compute_health(
         total_notes,
         total_links: resolved_edges,
         density,
+        health_score,
+        connectivity_score,
+        cohesion_score,
+        ghost_score,
+        metadata_score,
+        recommended_actions,
     }
 }

@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Columns3, Plus, Table2, Trash2, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { CalendarDays, Columns3, LayoutGrid, Plus, Table2, Trash2, X } from 'lucide-react';
 import type { Lang } from '../../i18n';
 import type { DatabaseSpec, PropertySchema, PropertyType, SelectOption, ViewSpec } from '../../lib/types';
 
@@ -37,9 +37,21 @@ export function SchemaModal({ spec, lang, onClose, onSave }: SchemaModalProps) {
   const [newType, setNewType] = useState<PropertyType>('text');
   const [saving, setSaving] = useState(false);
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
   const selectOrTextKeys = props
     .filter((p) => p.schema.type === 'select' || p.schema.type === 'text')
     .map((p) => p.key);
+  const dateKeys = props.filter((p) => p.schema.type === 'date').map((p) => p.key);
 
   const addProperty = () => {
     const k = newKey.trim().replace(/\s+/g, '_');
@@ -110,7 +122,7 @@ export function SchemaModal({ spec, lang, onClose, onSave }: SchemaModalProps) {
     );
   };
 
-  const addView = (type: 'table' | 'kanban') => {
+  const addView = (type: 'table' | 'kanban' | 'gallery' | 'calendar') => {
     if (type === 'kanban' && selectOrTextKeys.length === 0) return;
     const id = `${type}-${Date.now().toString(36)}`;
     const view: ViewSpec =
@@ -122,21 +134,49 @@ export function SchemaModal({ spec, lang, onClose, onSave }: SchemaModalProps) {
             columns: ['title', ...props.map((p) => p.key)],
             column_widths: {},
             group_by: null,
+            date_field: null,
             card_fields: [],
             sorts: [],
             filters: [],
           }
-        : {
-            id,
-            name: lang === 'zh-CN' ? '新看板' : 'Kanban',
-            type: 'kanban',
-            columns: [],
-            column_widths: {},
-            group_by: selectOrTextKeys[0],
-            card_fields: props.slice(0, 2).map((p) => p.key),
-            sorts: [],
-            filters: [],
-          };
+        : type === 'kanban'
+          ? {
+              id,
+              name: lang === 'zh-CN' ? '新看板' : 'Kanban',
+              type: 'kanban',
+              columns: [],
+              column_widths: {},
+              group_by: selectOrTextKeys[0],
+              date_field: null,
+              card_fields: props.slice(0, 2).map((p) => p.key),
+              sorts: [],
+              filters: [],
+            }
+          : type === 'gallery'
+            ? {
+                id,
+                name: lang === 'zh-CN' ? '新画廊' : 'Gallery',
+                type: 'gallery',
+                columns: [],
+                column_widths: {},
+                group_by: selectOrTextKeys[0] ?? null,
+                date_field: null,
+                card_fields: props.slice(0, 4).map((p) => p.key),
+                sorts: [],
+                filters: [],
+              }
+            : {
+                id,
+                name: lang === 'zh-CN' ? '新日历' : 'Calendar',
+                type: 'calendar',
+                columns: [],
+                column_widths: {},
+                group_by: null,
+                date_field: dateKeys[0] ?? null,
+                card_fields: [],
+                sorts: [],
+                filters: [],
+              };
     setViews((prev) => [...prev, view]);
   };
 
@@ -402,7 +442,15 @@ export function SchemaModal({ spec, lang, onClose, onSave }: SchemaModalProps) {
                   className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2.5"
                 >
                   <span className="inline-flex items-center gap-1 text-[11px] px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] text-[var(--text-secondary)]">
-                    {v.type === 'table' ? <Table2 size={11} /> : <Columns3 size={11} />}
+                    {v.type === 'table' ? (
+                      <Table2 size={11} />
+                    ) : v.type === 'kanban' ? (
+                      <Columns3 size={11} />
+                    ) : v.type === 'gallery' ? (
+                      <LayoutGrid size={11} />
+                    ) : (
+                      <CalendarDays size={11} />
+                    )}
                     {v.type}
                   </span>
                   <input
@@ -433,6 +481,26 @@ export function SchemaModal({ spec, lang, onClose, onSave }: SchemaModalProps) {
                       ))}
                     </select>
                   )}
+                  {v.type === 'calendar' && dateKeys.length > 0 && (
+                    <select
+                      value={v.date_field ?? ''}
+                      onChange={(e) =>
+                        setViews((prev) =>
+                          prev.map((x) =>
+                            x.id === v.id ? { ...x, date_field: e.target.value || null } : x,
+                          ),
+                        )
+                      }
+                      className="h-7 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 outline-none"
+                    >
+                      <option value="">date_field: auto</option>
+                      {dateKeys.map((k) => (
+                        <option key={k} value={k}>
+                          date_field: {k}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                   <button
                     type="button"
                     disabled={views.length <= 1}
@@ -443,7 +511,7 @@ export function SchemaModal({ spec, lang, onClose, onSave }: SchemaModalProps) {
                   </button>
                 </div>
               ))}
-              <div className="flex gap-2 pt-2 border-t border-[var(--border-subtle)]">
+              <div className="flex flex-wrap gap-2 pt-2 border-t border-[var(--border-subtle)]">
                 <button
                   type="button"
                   onClick={() => addView('table')}
@@ -460,6 +528,24 @@ export function SchemaModal({ spec, lang, onClose, onSave }: SchemaModalProps) {
                 >
                   <Columns3 size={12} />
                   <span>{lang === 'zh-CN' ? '新增看板视图' : 'Add kanban view'}</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="schema-add-gallery-btn"
+                  onClick={() => addView('gallery')}
+                  className="inline-flex items-center gap-1 h-7.5 px-2.5 rounded border border-dashed border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--accent)] cursor-pointer"
+                >
+                  <LayoutGrid size={12} />
+                  <span>{lang === 'zh-CN' ? '新增画廊视图' : 'Add gallery view'}</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="schema-add-calendar-btn"
+                  onClick={() => addView('calendar')}
+                  className="inline-flex items-center gap-1 h-7.5 px-2.5 rounded border border-dashed border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--accent)] cursor-pointer"
+                >
+                  <CalendarDays size={12} />
+                  <span>{lang === 'zh-CN' ? '新增日历视图' : 'Add calendar view'}</span>
                 </button>
               </div>
             </>

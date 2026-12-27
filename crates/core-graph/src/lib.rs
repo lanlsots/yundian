@@ -1,6 +1,7 @@
 mod health;
 mod metrics;
 mod paths;
+mod semantic;
 mod suggest;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
@@ -531,6 +532,56 @@ fn assemble_graph(
         }
     }
 
+    if allow_kinds.contains(&GraphEdgeKind::Semantic) {
+        let mut existing_pairs: HashSet<(i64, i64)> = HashSet::new();
+        for l in links {
+            if let Some(dst) = l.dst_note_id
+                && dst != l.src_note_id
+            {
+                let pair = if l.src_note_id < dst {
+                    (l.src_note_id, dst)
+                } else {
+                    (dst, l.src_note_id)
+                };
+                existing_pairs.insert(pair);
+            }
+        }
+        for r in relations {
+            if let Some(dst) = r.dst_note_id
+                && dst != r.src_note_id
+            {
+                let pair = if r.src_note_id < dst {
+                    (r.src_note_id, dst)
+                } else {
+                    (dst, r.src_note_id)
+                };
+                existing_pairs.insert(pair);
+            }
+        }
+        let sem_idx = semantic::SemanticIndex::build(notes);
+        for (a_id, b_id, sim, terms) in
+            sem_idx.implicit_edges(allowed_note_ids, &existing_pairs, 0.18, 2)
+        {
+            let lbl = if terms.is_empty() {
+                format!("{:.0}%", sim * 100.0)
+            } else {
+                format!(
+                    "{:.0}% · {}",
+                    sim * 100.0,
+                    terms.into_iter().take(2).collect::<Vec<_>>().join("/")
+                )
+            };
+            edge_agg
+                .entry((
+                    format!("note:{a_id}"),
+                    format!("note:{b_id}"),
+                    GraphEdgeKind::Semantic,
+                    Some(lbl),
+                ))
+                .or_insert((1, Vec::new()));
+        }
+    }
+
     let mut nodes: Vec<GraphNodeDto> = Vec::new();
     for n in notes {
         if !allowed_note_ids.contains(&n.id) {
@@ -1030,5 +1081,55 @@ mod tests {
         let snap2 = GraphSnapshot::load(&store).unwrap();
         let health2 = compute_health_report_from_snapshot(&snap2);
         assert!(health2.orphans.iter().any(|o| o.rel_path == "D.md"));
+    }
+
+    #[test]
+    fn semantic_engine_links_unlinked_cjk_notes_and_scores_health() {
+        let (_r, _c, _vault, store) = make_vault(&[
+            (
+                "A.md",
+                "---\ntags:\n  - rust\n---\n# Rust 异步架构\n\n探讨 Rust 异步运行时与缓存调度性能优化策略。\n",
+            ),
+            (
+                "B.md",
+                "# 异步缓存优化\n\n深入分析 Rust 异步运行时、缓存失效策略与调度吞吐优化。\n",
+            ),
+            (
+                "C.md",
+                "# 番茄炒蛋菜谱\n\n准备新鲜鸡蛋和番茄，热油翻炒加盐出锅。\n",
+            ),
+        ]);
+        let sug = suggest_for_note(&store, "A.md", 5).unwrap();
+        assert!(
+            sug.similar.iter().any(|s| s.rel_path == "B.md"),
+            "expected semantic match B.md, got {:?}",
+            sug.similar
+        );
+        assert!(
+            !sug.similar.iter().any(|s| s.rel_path == "C.md"),
+            "unrelated recipe C.md should not match: {:?}",
+            sug.similar
+        );
+
+        let scope = GraphScope {
+            edge_kinds: vec![GraphEdgeKind::Wikilink, GraphEdgeKind::Semantic],
+            ..GraphScope::default()
+        };
+        let g = build_graph(&store, &scope).unwrap();
+        assert!(
+            g.edges.iter().any(|e| e.kind == GraphEdgeKind::Semantic),
+            "expected at least one semantic edge"
+        );
+
+        let health = compute_health_report(&store).unwrap();
+        assert!(health.health_score <= 100);
+        assert!(
+            health
+                .recommended_actions
+                .iter()
+                .any(|a| a.action_kind == "link_semantic"),
+            "expected link_semantic evolution action, got {:?}",
+            health.recommended_actions
+        );
     }
 }

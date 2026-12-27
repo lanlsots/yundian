@@ -57,6 +57,23 @@ pub fn validate_database_spec(spec: &DatabaseSpec) -> CoreResult<()> {
                 )));
             }
         }
+        if v.view_type == ViewType::Calendar
+            && let Some(ref df) = v.date_field
+            && !df.trim().is_empty()
+        {
+            let schema = spec.properties.get(df).ok_or_else(|| {
+                CoreError::Validation(format!(
+                    "calendar view `{}` date_field `{df}` not declared in properties",
+                    v.id
+                ))
+            })?;
+            if schema.prop_type != PropertyType::Date {
+                return Err(CoreError::Validation(format!(
+                    "calendar view `{}` date_field `{df}` must be date type",
+                    v.id
+                )));
+            }
+        }
     }
     Ok(())
 }
@@ -108,6 +125,7 @@ pub fn execute_database_view(
                 .collect(),
             column_widths: BTreeMap::new(),
             group_by: None,
+            date_field: None,
             card_fields: Vec::new(),
             sorts: Vec::new(),
             filters: Vec::new(),

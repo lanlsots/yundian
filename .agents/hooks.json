@@ -1,0 +1,11 @@
+{
+  "yundian-invariant-stop-gate": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node ./scripts/verify_on_stop.mjs",
+        "timeout": 15
+      }
+    ]
+  }
+}

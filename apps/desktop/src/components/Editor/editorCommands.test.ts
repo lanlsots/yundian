@@ -7,6 +7,7 @@ import {
   buildInlineWrapSpec,
   buildLinePrefixSpec,
   buildLinkSpec,
+  buildSmartEnterSpec,
   detectActiveFormats,
 } from './editorCommands';
 
@@ -151,5 +152,43 @@ describe('editorCommands', () => {
     const f2 = detectActiveFormats(s2);
     expect(f2.todo).toBe(true);
     expect(f2.bullet).toBe(false);
+  });
+
+  it('handles smart Enter on callout headers, quote bodies, and lists cleanly', () => {
+    // 1. Freshly inserted callout has title selected -> Enter preserves title and selects body placeholder.
+    const insState = EditorState.create({ doc: '', selection: EditorSelection.cursor(0) });
+    const afterIns = insState.update(buildBlockInsertSpec(insState, 'callout-warning', 'zh-CN')).state;
+    expect(afterIns.doc.sliceString(afterIns.selection.main.from, afterIns.selection.main.to)).toBe('注意');
+    const enterSpec1 = buildSmartEnterSpec(afterIns);
+    expect(enterSpec1).not.toBeNull();
+    const afterEnter1 = afterIns.update(enterSpec1!).state;
+    expect(afterEnter1.doc.toString()).toBe('> [!warning] 注意\n> 在这里输入内容\n');
+    expect(afterEnter1.doc.sliceString(afterEnter1.selection.main.from, afterEnter1.selection.main.to)).toBe('在这里输入内容');
+
+    // 2. Callout header with custom title + custom body -> Enter inserts a new `> ` line below header.
+    const headerLine = '> [!danger] 严重风险';
+    const custom = EditorState.create({
+      doc: `${headerLine}\n> 已有正文`,
+      selection: EditorSelection.cursor(headerLine.length),
+    });
+    const afterEnter2 = custom.update(buildSmartEnterSpec(custom)!).state;
+    expect(afterEnter2.doc.toString()).toBe('> [!danger] 严重风险\n> \n> 已有正文');
+
+    // 3. Callout body continuation & empty quote exit.
+    const body = EditorState.create({ doc: '> 第一行', selection: EditorSelection.cursor(5) });
+    expect(body.update(buildSmartEnterSpec(body)!).state.doc.toString()).toBe('> 第一行\n> ');
+    const emptyQuote = EditorState.create({ doc: '> ', selection: EditorSelection.cursor(2) });
+    expect(emptyQuote.update(buildSmartEnterSpec(emptyQuote)!).state.doc.toString()).toBe('');
+
+    // 4. Task, bullet, and ordered list continuation & exit.
+    const task = EditorState.create({ doc: '- [x] 完成项', selection: EditorSelection.cursor(9) });
+    expect(task.update(buildSmartEnterSpec(task)!).state.doc.toString()).toBe('- [x] 完成项\n- [ ] ');
+    const emptyTask = EditorState.create({ doc: '- [ ] ', selection: EditorSelection.cursor(6) });
+    expect(emptyTask.update(buildSmartEnterSpec(emptyTask)!).state.doc.toString()).toBe('');
+
+    const bullet = EditorState.create({ doc: '- 条目', selection: EditorSelection.cursor(4) });
+    expect(bullet.update(buildSmartEnterSpec(bullet)!).state.doc.toString()).toBe('- 条目\n- ');
+    const ordered = EditorState.create({ doc: '3. 第三步', selection: EditorSelection.cursor(6) });
+    expect(ordered.update(buildSmartEnterSpec(ordered)!).state.doc.toString()).toBe('3. 第三步\n4. ');
   });
 });

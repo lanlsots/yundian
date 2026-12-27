@@ -21,8 +21,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Install frontend dependencies
         run: npm --prefix apps/desktop ci
-      - name: Frontend typecheck, unit tests & build
+      - name: Frontend invariants, typecheck, unit tests & build
         run: |
+          npm --prefix apps/desktop run check:invariants
           npm --prefix apps/desktop run typecheck
           npm --prefix apps/desktop test
           npm --prefix apps/desktop run build

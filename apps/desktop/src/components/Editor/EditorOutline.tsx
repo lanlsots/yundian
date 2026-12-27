@@ -12,8 +12,7 @@ export interface OutlineHeading {
   lineNumber: number;
 }
 
-const OUTLINE_STORAGE_KEY = 'yundian.editorOutlineVisible';
-const DOCK_MIN_CONTAINER_WIDTH = 680;
+const DOCK_MIN_CONTAINER_WIDTH = 640;
 
 /** Strip common inline Markdown syntax so outline labels stay clean and readable. */
 export function stripHeadingMarkdown(raw: string): string {
@@ -94,44 +93,44 @@ export function EditorOutline({
   lang,
   docKey,
 }: EditorOutlineProps) {
+  const outlineOpen = useAppStore((s) => s.outlineOpen);
+  const setOutlineOpen = useAppStore((s) => s.setOutlineOpen);
   const outlineSide = useAppStore((s) => s.outlineSide);
   const setOutlineSide = useAppStore((s) => s.setOutlineSide);
   const isLeft = outlineSide === 'left';
-  const [userOpen, setUserOpen] = useState<boolean>(() => {
-    try {
-      return window.localStorage.getItem(OUTLINE_STORAGE_KEY) !== 'false';
-    } catch {
-      return true;
-    }
-  });
   const [overlayOpen, setOverlayOpen] = useState(false);
   const [activeIdx, setActiveIdx] = useState<number>(0);
   const listRef = useRef<HTMLDivElement | null>(null);
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   const canDock = containerWidth === 0 || containerWidth >= DOCK_MIN_CONTAINER_WIDTH;
-  const isOpen = canDock ? userOpen : overlayOpen;
+  const prevCanDockRef = useRef(canDock);
+  const prevOutlineOpenRef = useRef(outlineOpen);
+  const isOpen = canDock ? outlineOpen : overlayOpen;
 
   const baseLevel = useMemo(
     () => (headings.length > 0 ? Math.min(...headings.map((h) => h.level)) : 1),
     [headings],
   );
 
-  // Close narrow overlay when switching back to dockable width.
   useEffect(() => {
-    if (canDock && overlayOpen) {
+    if (prevCanDockRef.current !== canDock) {
+      prevCanDockRef.current = canDock;
+      prevOutlineOpenRef.current = outlineOpen;
       setOverlayOpen(false);
+      return;
     }
-  }, [canDock, overlayOpen]);
+    if (!canDock && prevOutlineOpenRef.current !== outlineOpen) {
+      prevOutlineOpenRef.current = outlineOpen;
+      setOverlayOpen((prev) => !prev);
+    } else {
+      prevOutlineOpenRef.current = outlineOpen;
+    }
+  }, [canDock, outlineOpen]);
 
   const setOpen = (next: boolean) => {
     if (canDock) {
-      setUserOpen(next);
-      try {
-        window.localStorage.setItem(OUTLINE_STORAGE_KEY, String(next));
-      } catch {
-        // Ignore restricted WebView storage errors.
-      }
+      setOutlineOpen(next);
     } else {
       setOverlayOpen(next);
     }

@@ -85,6 +85,7 @@ interface AppState {
   inspectorWidth: number;
   shortcutsOpen: boolean;
   inspectorTab: 'backlinks' | 'outline' | 'props' | 'graph';
+  outlineOpen: boolean;
   outlineSide: 'left' | 'right';
   fileIconSet: 'classic' | 'duotone' | 'paper' | 'neon' | 'mono';
   editorMode: EditorMode;
@@ -151,6 +152,8 @@ interface AppState {
   setInspectorWidth: (width: number) => void;
   setShortcutsOpen: (open: boolean) => void;
   setInspectorTab: (tab: AppState['inspectorTab']) => void;
+  setOutlineOpen: (open: boolean) => void;
+  toggleOutlineOpen: () => void;
   setOutlineSide: (side: 'left' | 'right') => void;
   setFileIconSet: (setId: AppState['fileIconSet']) => void;
   setEditorMode: (mode: EditorMode) => void;
@@ -212,6 +215,15 @@ function errMsg(e: unknown): string {
   return String(e);
 }
 
+function readStoredOutlineOpen(): boolean {
+  if (typeof window === 'undefined') return true;
+  try {
+    return window.localStorage.getItem('yundian.editorOutlineVisible') !== 'false';
+  } catch {
+    return true;
+  }
+}
+
 function readStoredOutlineSide(): 'left' | 'right' {
   if (typeof window === 'undefined') return 'right';
   try {
@@ -264,6 +276,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   inspectorWidth: readStoredPanelWidth('yundian.inspectorWidth', 288, 240, 480),
   shortcutsOpen: false,
   inspectorTab: 'backlinks',
+  outlineOpen: readStoredOutlineOpen(),
   outlineSide: readStoredOutlineSide(),
   fileIconSet: readStoredIconSet(),
   editorMode: readStoredEditorMode(),
@@ -1159,6 +1172,23 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
   setShortcutsOpen: (open) => set({ shortcutsOpen: open }),
   setInspectorTab: (tab) => set({ inspectorTab: tab }),
+  setOutlineOpen: (open) => {
+    try {
+      window.localStorage.setItem('yundian.editorOutlineVisible', String(open));
+    } catch {
+      // Ignore storage errors in restricted WebViews.
+    }
+    set({ outlineOpen: open });
+  },
+  toggleOutlineOpen: () => {
+    const next = !get().outlineOpen;
+    try {
+      window.localStorage.setItem('yundian.editorOutlineVisible', String(next));
+    } catch {
+      // Ignore storage errors in restricted WebViews.
+    }
+    set({ outlineOpen: next });
+  },
   setOutlineSide: (side) => {
     try {
       window.localStorage.setItem('yundian.editorOutlineSide', side);

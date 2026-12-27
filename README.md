@@ -49,7 +49,7 @@ Yundian 是一款**开源、本地优先**的结构化笔记软件：
 - **默认阅读器关联**：NSIS 安装包原生声明 `.md` / `.markdown` 关联；设置页亦支持免管理员写入当前用户 `HKCU` 注册表并一键跳转 Windows 默认应用设置确认
 - **单实例转发**：基于 `tauri-plugin-single-instance`，双击打开新文件时自动复用已有窗口新标签并置前
 - **欢迎页「跳过」& 全局原生拖拽**：无项目时可跳过直达空白工作区（随时进入设置或拖入文件）；支持在欢迎页、空白区、独立阅读与 Vault 内直接拖入 `.md` / `.markdown` 文件或文件夹（基于 Rust `WindowEvent::DragDrop` 真实 OS 事件校验与白名单授权）
-- **侧边栏文件树**：实时筛选框、A–Z / Z–A 排序切换、全部折叠、跨文件夹拖拽移动（可选自动同步全库双链）、右键上下文菜单
+- **侧边栏文件树**：实时筛选框、A–Z / Z–A / **修改时间降序**三态排序、全部折叠、跨文件夹拖拽移动（可选自动同步全库双链）、右键上下文菜单
 - **标签页、分屏与会话记忆**：未保存蓝点 / 冲突黄点、中键关闭与右键菜单（关闭其他 / 关闭右侧 / 右侧分屏打开）；支持笔记只读预览 / 数据库 / 图谱左右分屏对照；按 Vault 持久化标签、分屏、目录展开状态与侧栏布局；支持前进 / 后退导航历史（`Alt+←/→` 及鼠标侧键）
 
 ### 🗂️ 知识工作流（日记 / 模板 / 回收站 / 命令面板）
@@ -57,7 +57,7 @@ Yundian 是一款**开源、本地优先**的结构化笔记软件：
 - **每日笔记（Daily Notes）**：支持自定义日记目录（默认 `Daily`），通过 `Ctrl+Shift+D`、侧栏按钮、命令面板或工作台日历空日期一键创建/打开
 - **模板系统（Templates）**：扫描模板目录（默认 `Templates`），支持 `{{date}}` / `{{time}}` / `{{title}}` 变量替换；存在 `daily.md` / `日记.md` 时新建日记自动套用，`/` 斜杠菜单可动态插入模板
 - **可视化回收站**：软删除至 `.yundian-trash/` 并通过 `.manifest.json` 记录原路径，支持列表查看、一键恢复（遇重名自动追加 `(recovered)` 后缀）、单条彻底删除与清空
-- **命令面板增强（`Ctrl+K`）**：零输入展示最近打开笔记与常用命令，支持 `>` 命令实时模糊过滤、`tag:` / `path:` / `>` 快捷筛选胶囊，以及安全转义的 `<mark>` 命中高亮
+- **命令面板增强（`Ctrl+K`）**：零输入展示最近打开笔记与常用命令，支持 `>` 命令实时模糊过滤、`tag:` / `path:` / `>` 快捷筛选胶囊、安全转义 `<mark>` 命中高亮，以及搜索结果直接跳转匹配 **`#heading` 标题锚点**
 
 ### 🗄️ 数据库（`.ydbase.yaml`）
 
@@ -82,7 +82,7 @@ views:
 ```
 
 - 字段类型：`text / number / select / multi_select / checkbox / date / url / relation`
-- 视图：`table` / `kanban`，支持**列头循环排序**、可视化**条件筛选栏**（直连 `core-query` 参数化 SQL：`and / or / eq / contains / gt / has_any …`）
+- 视图：`table` / `kanban` / **`gallery`（画廊卡片）** / **`calendar`（月历视图，按状态着色 + 点击日期建记录）**，支持**列头循环排序**、可视化**条件筛选栏**（直连 `core-query` 参数化 SQL：`and / or / eq / contains / gt / has_any …`）
 - **可视化 Schema 编辑**：无需手改 YAML，即可通过弹窗增删改属性（含 `select` 彩色选项）及管理 Table / Kanban 视图与 `group_by`；表格末列支持 `+` 快速新增属性、行悬停移入回收站
 - 支持**页内嵌入** `![[xxx.ydbase.yaml]]` 与**跨文件夹虚拟查询**
 - 单元格编辑、新建行均经 schema 校验后写回为 Markdown 局部补丁
@@ -92,7 +92,8 @@ views:
 - **全局 / 局部图**：d3-force 力导向布局，按笔记中心 N 跳展开，可筛选方向与边类型（双链 / 嵌入 / Relation / 未解析断链）
 - **路径探索**：任意两篇笔记之间的最短双链路径
 - **智能建议**：按枢纽度 / 共现给出「你可能还想链接」的建议笔记
-- **健康诊断**：孤岛笔记、断链统计与指标面板
+- **知识健康与递归进化闭环**：内置 **0–100 四维健康分**（连通度 / 内聚度 / 完整度 / 元数据）与纯 Rust 零依赖 **中英文 TF-IDF 语义相似度引擎**；支持**语义相似虚线边**、**时间演化回放**（按修改日期回放知识网络生长）、**SVG / 高清 PNG 导出**，以及「一键应用建议 → 自动失效快照 → 实时展示健康分差 `ΔScore`」的递归进化闭环
+- 详见 [docs/SELF_EVOLUTION.md](docs/SELF_EVOLUTION.md)（含 `yundian-cli` 与本地 `stdio` MCP Server 接入配置）
 - **图谱预设**：保存 / 管理常用图视图
 
 ### 🔍 全文检索
@@ -289,21 +290,27 @@ npm --prefix apps/desktop test
 │   ├── core-index/      # SQLite WAL 派生索引
 │   ├── core-query/      # .ydbase.yaml 数据库引擎
 │   ├── core-search/     # FTS5 全文检索（可插拔）
-│   └── core-graph/      # 图谱构建 / 路径 / 健康诊断
+│   ├── core-graph/      # 图谱构建 / 路径 / TF-IDF 语义引擎 / 健康分与进化建议
+│   └── yundian-cli/     # 无头 CLI 与本地 stdio MCP Server（JSON-RPC 2.0）
 ├── src-tauri/           # Tauri 2 桌面壳（单实例转发 / 原生拖拽 / HKCU 文件关联 / IPC 命令层）
 └── tests/fixtures/      # 样本 Vault（含示例笔记与数据库）
 ```
 
 ## 变更日志（Changelog）
 
-### Unreleased（`v0.2.0` 之后）
+### v0.3.0（2026-12-27）
 
-#### 新增（Phase 3 · P2）
-- **图谱内存快照缓存**：`IndexStore` 新增单调递增 `generation()`，`core-graph` 新增 `GraphSnapshot` 与 `*_from_snapshot` 函数，`OpenVault` 按 `generation` 自动缓存/失效（健康诊断 `50.08 ms → 800.9 µs`，提速 **62.5×**；全局图谱 `119.88 ms → 23.68 ms`，提速 **5.1×**）。
-- **可拖拽调整左右面板宽度**：`Sidebar`（`190–420px`）与 `Inspector`（`240–480px`）新增 `.yd-resize-handle` 指针拖拽调宽，持久化至 `localStorage`，双击恢复默认。
-- **外部图片拖拽导入当前库**：扩展 `ingest_dropped_paths` 与 `WindowEvent::DragDrop`，支持将 `.png`/`.jpg`/`.jpeg`/`.gif`/`.webp`（≤ 20 MB）拖入窗口并安全拷贝至 `<vault>/assets/`，在光标处自动插入 `![[assets/...]]`。
-- **单篇导出 HTML / 打印 PDF / 复制 Markdown**：新增 XSS 安全导出模块 `exportNote.ts`、原生 `dialog_save_html` 保存对话框与 `@media print` 多页打印样式，工具栏与命令面板均提供入口。
-- **快捷键速查面板（`Ctrl+/`）& 手动检查更新**：新增 `ShortcutsModal.tsx`（3 组平衡全宽双列布局）；设置页底部新增当前版本、`快捷键速查` 与按需手动 `检查更新` 按钮（默认零后台联网，仅点击时只读访问 GitHub Releases API）。
+#### 新增
+- **M3 语义与演化闭环**：本地离线 TF-IDF 语义引擎（CJK bigram + ASCII 余弦相似度）、图谱四维健康分（0–100）与一键进化动作、图谱时间演化回放条、语义虚线边、SVG / 2× PNG 导出、数据库画廊（Gallery）与日历（Calendar）视图、侧栏按修改时间排序、命令面板 `#heading` 标题直达跳转。
+- **`yundian-cli` 与本地 stdio MCP Server**：无头 CLI（`stats`/`search`/`read`/`create`/`health`/`suggest`/`evolve-audit`/`mcp`）及 10 个 JSON-RPC 2.0 工具。
+- **工程防回归 Harness**：`scripts/check_yundian_invariants.mjs`（13 条静态不变量门禁，接入 CI）、`control-yundian` Skill、`Stop` 生命周期钩子与 `AGENTS.md` 契约。
+
+#### 修复与优化
+- **Callout 7 色系与视觉打磨**：修复 `tokens.css` 重复 `.yd-lp-callout` 规则覆盖变体配色的问题；区分 `note`（文档图标）与 `info`（信息图标）及浅色/深色底色；优化标题与 Callout 间距。
+- **智能回车（`runSmartEnter`）**：在 Callout 标题行按 `Enter` 保留标题并跳转正文占位，支持 Callout/引用/待办/无序/有序列表续行与空行退出。
+- **嵌套行内语法与稳定性**：拆分 `noItalicSpans` 与 `strikeSpans`，修复加粗内 `==高亮==` / `[[双链]]` / `` `code` `` 及 `~~a~b~c~~` 边界解析；修复 `App.tsx` 内联回调导致每次按键触发 `Compartment.reconfigure` 抖动问题；新增 React `ErrorBoundary` 兜底防止白屏；`RangeSetBuilder` 补齐 `startSide`/`endSide` 排序与越界保护；异步 Mermaid 与复制回调补齐 `isConnected` 守卫。
+- **大纲与弹窗易用性**：工具栏新增常驻 `tb-outline` 大纲开关按钮并移除右侧栏冗余大纲 Tab；4 个弹窗（`TrashModal`/`SettingsModal`/`ShortcutsModal`/`SchemaModal`）补齐 `Escape` 关闭。
+- **首包拆分与版本单一真相源**：Vite `manualChunks` 拆分 Mermaid / KaTeX / CodeMirror / React / Lucide；消除 `DatabaseView.tsx` 动静态混用警告；版本号通过 `__APP_VERSION__` 统一由 `package.json` 注入。
 
 ### v0.2.0（2026-12-25）
 
@@ -329,11 +336,12 @@ npm --prefix apps/desktop test
 - [x] P1 工作流闭环：可视化回收站、每日笔记与模板、命令面板增强、数据库 Schema 可视化编辑/排序/筛选
 - [x] 桌面集成：`.md` / `.markdown` 默认文件关联、独立阅读模式、欢迎页跳过、全局原生拖拽打开与无启动页秒开
 - [x] P2 体验打磨：图谱内存快照缓存、可拖拽面板宽度、外部图片拖入、HTML/PDF/MD 导出、快捷键速查面板、手动检查更新
-- [ ] 可插拔搜索引擎：`tantivy-jieba` 中文分词 + `sqlite-vec` 向量检索
-- [ ] CLI / MCP Server 复用 Core Workspace
-- [ ] 更多数据库字段类型与视图（画廊 / 时间线）
+- [x] M3 核心能力：本地 TF-IDF 语义检索/相似边、图谱时间演化回放与 SVG/PNG 导出、数据库画廊与日历视图、`yundian-cli` 与本地 `stdio` MCP Server、递归进化健康评分闭环
+- [x] 小细节补齐：侧栏按修改时间排序、命令面板匹配 `#heading` 标题跳转
+- [ ] 可插拔重型向量/分词后端：`tantivy-jieba` + `sqlite-vec`（当前已有零依赖 TF-IDF 离线语义引擎）
+- [ ] 远期生态：Obsidian/Notion 导入向导、`Rollup`/`Formula` 计算字段、`Loro + Iroh` 同步与插件系统
 
-> 当前版本 **v0.2.0**，欢迎提交 Issue 与 PR。
+> 当前版本 **v0.3.0**，欢迎提交 Issue 与 PR。
 
 ## 参与贡献
 

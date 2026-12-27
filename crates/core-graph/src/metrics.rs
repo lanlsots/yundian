@@ -9,6 +9,7 @@ pub(crate) fn edge_weight_multiplier(kind: GraphEdgeKind) -> f64 {
         GraphEdgeKind::Wikilink => 1.0,
         GraphEdgeKind::Tag => 0.35,
         GraphEdgeKind::Unresolved => 0.25,
+        GraphEdgeKind::Semantic => 0.45,
     }
 }
 

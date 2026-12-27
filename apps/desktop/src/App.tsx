@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -25,6 +25,8 @@ import { useAppStore } from './store/useAppStore';
 import { Inspector } from './components/Backlinks/Inspector';
 import { CommandPalette } from './components/CommandPalette/CommandPalette';
 import { YundianEditor } from './components/Editor/YundianEditor';
+import { DatabaseView } from './components/Database/DatabaseView';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { ActionModal, type ModalRequest } from './components/Modals/ActionModal';
 import { SettingsModal } from './components/Modals/SettingsModal';
 import { ShortcutsModal } from './components/Modals/ShortcutsModal';
@@ -32,9 +34,6 @@ import { TrashModal } from './components/Modals/TrashModal';
 import { Sidebar } from './components/Sidebar/Sidebar';
 import yundianLogo from './assets/yundian-logo.png';
 
-const DatabaseView = lazy(() =>
-  import('./components/Database/DatabaseView').then((m) => ({ default: m.DatabaseView })),
-);
 const GraphView = lazy(() =>
   import('./components/Graph/GraphView').then((m) => ({ default: m.GraphView })),
 );
@@ -91,6 +90,7 @@ export function App() {
   const dismissToast = useAppStore((s) => s.dismissToast);
 
   const [modal, setModal] = useState<ModalRequest>(null);
+  const handleRequestNewDb = useCallback(() => setModal({ kind: 'new-db', folder: '' }), []);
   const [tabCtxMenu, setTabCtxMenu] = useState<{ x: number; y: number; tab: OpenTab } | null>(null);
   const [dragOverWindow, setDragOverWindow] = useState(false);
   const [resizingSide, setResizingSide] = useState<'sidebar' | 'inspector' | null>(null);
@@ -605,6 +605,12 @@ export function App() {
           {/* Active Workspace Pane (+ optional side-by-side split pane) */}
           <div className="flex flex-1 min-h-0 overflow-hidden">
             <div className="flex-1 min-w-0 min-h-0 overflow-hidden">
+              <ErrorBoundary
+                resetKey={activeTab?.id ?? 'none'}
+                title={lang === 'zh-CN' ? '当前视图渲染出错' : 'View rendering error'}
+                fallbackActionLabel={lang === 'zh-CN' ? '切回源码模式' : 'Switch to Source'}
+                onFallbackAction={() => useAppStore.getState().setEditorMode('source')}
+              >
               <Suspense fallback={null}>
                 {activeTab?.kind === 'workbench' ? (
                   <WorkbenchView
@@ -617,7 +623,7 @@ export function App() {
                 ) : activeTab?.kind === 'database' ? (
                   <DatabaseView dbRelPath={activeTab.rel_path} />
                 ) : (activeTab?.kind === 'note' || activeTab?.kind === 'standalone') && activeNote ? (
-                  <YundianEditor onRequestNewDb={() => setModal({ kind: 'new-db', folder: '' })} />
+                  <YundianEditor onRequestNewDb={handleRequestNewDb} />
                 ) : !vault ? (
                   <div className="h-full flex items-center justify-center p-6">
                     <div
@@ -667,6 +673,7 @@ export function App() {
                   </div>
                 )}
               </Suspense>
+              </ErrorBoundary>
             </div>
             {secondaryTab && (
               <Suspense fallback={null}>

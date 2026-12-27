@@ -19,6 +19,7 @@ import {
   activeFormatsEqual,
   detectActiveFormats,
   runInlineWrap,
+  runSmartEnter,
 } from './editorCommands';
 import { EditorOutline, type OutlineHeading, extractOutlineHeadings } from './EditorOutline';
 import { EditorToolbar } from './EditorToolbar';
@@ -76,6 +77,14 @@ export function YundianEditor({ onRequestNewDb }: YundianEditorProps) {
   const openDatabase = useAppStore((s) => s.openDatabase);
   const pushToast = useAppStore((s) => s.pushToast);
   const outlineSide = useAppStore((s) => s.outlineSide);
+  const onRequestNewDbRef = useRef(onRequestNewDb);
+  const openTargetRef = useRef(openTarget);
+  const openDatabaseRef = useRef(openDatabase);
+  const prevEditorModeRef = useRef(editorMode);
+  const prevThemeRef = useRef(resolvedTheme);
+  onRequestNewDbRef.current = onRequestNewDb;
+  openTargetRef.current = openTarget;
+  openDatabaseRef.current = openDatabase;
 
   useEffect(() => {
     if (!hostRef.current || !activeNote) return;
@@ -99,7 +108,7 @@ export function YundianEditor({ onRequestNewDb }: YundianEditorProps) {
 
     const slashSource = createSlashCompletion({
       getDatabases: () => useAppStore.getState().databases,
-      onCreateDatabase: onRequestNewDb,
+      onCreateDatabase: () => onRequestNewDbRef.current(),
       getTemplates: () => {
         const s = useAppStore.getState();
         return listTemplateFiles(s.tree, s.templatesFolder);
@@ -122,7 +131,7 @@ export function YundianEditor({ onRequestNewDb }: YundianEditorProps) {
     slashSourceRef.current = slashSource;
 
     const handleOpenLink = (raw: string) => {
-      void openTarget(raw);
+      void openTargetRef.current(raw);
     };
 
     const buildModeExtensions = (mode: 'live' | 'source' | 'reading') => {
@@ -133,7 +142,7 @@ export function YundianEditor({ onRequestNewDb }: YundianEditorProps) {
           slashSource,
           wikilinkSource: wikilinkCompletion,
         }),
-        embedWidgetExtension(renderEmbeddedDatabase, (dbRel) => openDatabase(dbRel)),
+        embedWidgetExtension(renderEmbeddedDatabase, (dbRel) => openDatabaseRef.current(dbRel)),
         richBlocksExtension(handleOpenLink, true, () => useAppStore.getState().resolvedTheme),
         livePreviewPlugin(handleOpenLink, true),
       ];
@@ -207,6 +216,13 @@ export function YundianEditor({ onRequestNewDb }: YundianEditorProps) {
               if (useAppStore.getState().editorMode === 'reading') return false;
               runInlineWrap(view, 'highlight', useAppStore.getState().settings.language);
               return true;
+            },
+          },
+          {
+            key: 'Enter',
+            run: (view) => {
+              if (useAppStore.getState().editorMode === 'reading') return false;
+              return runSmartEnter(view);
             },
           },
           ...searchKeymap,
@@ -309,23 +325,27 @@ export function YundianEditor({ onRequestNewDb }: YundianEditorProps) {
 
   // Re-render Mermaid diagrams in the matching palette when switching Light/Dark theme.
   useEffect(() => {
+    if (prevThemeRef.current === resolvedTheme) return;
+    prevThemeRef.current = resolvedTheme;
     const view = viewRef.current;
-    if (!view) return;
+    if (!view || useAppStore.getState().editorMode === 'source') return;
     view.dispatch({ effects: refreshRichThemeEffect.of(resolvedTheme) });
   }, [resolvedTheme]);
 
   // Switch Live Preview / Source / Reading modes dynamically without remounting EditorView.
   useEffect(() => {
+    if (prevEditorModeRef.current === editorMode) return;
+    prevEditorModeRef.current = editorMode;
     const view = viewRef.current;
     if (!view) return;
     const handleOpenLink = (raw: string) => {
-      void openTarget(raw);
+      void openTargetRef.current(raw);
     };
     const slashSource =
       slashSourceRef.current ??
       createSlashCompletion({
         getDatabases: () => useAppStore.getState().databases,
-        onCreateDatabase: onRequestNewDb,
+        onCreateDatabase: () => onRequestNewDbRef.current(),
       });
     const modeExts =
       editorMode === 'source'
@@ -336,7 +356,7 @@ export function YundianEditor({ onRequestNewDb }: YundianEditorProps) {
               slashSource,
               wikilinkSource: wikilinkCompletion,
             }),
-            embedWidgetExtension(renderEmbeddedDatabase, (dbRel) => openDatabase(dbRel)),
+            embedWidgetExtension(renderEmbeddedDatabase, (dbRel) => openDatabaseRef.current(dbRel)),
             richBlocksExtension(handleOpenLink, true, () => useAppStore.getState().resolvedTheme),
             livePreviewPlugin(handleOpenLink, true),
             ...(editorMode === 'live' ? [blockDragExtension()] : []),
@@ -351,7 +371,7 @@ export function YundianEditor({ onRequestNewDb }: YundianEditorProps) {
         editableCompRef.current.reconfigure(editableExts),
       ],
     });
-  }, [editorMode, onRequestNewDb, openDatabase, openTarget]);
+  }, [editorMode]);
 
   // Update CodeMirror search panel localization when toggling language.
   useEffect(() => {

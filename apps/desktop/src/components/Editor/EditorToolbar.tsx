@@ -122,6 +122,8 @@ export function EditorToolbar({
   const databases = useAppStore((s) => s.databases);
   const editorMode = useAppStore((s) => s.editorMode);
   const setEditorMode = useAppStore((s) => s.setEditorMode);
+  const outlineOpen = useAppStore((s) => s.outlineOpen);
+  const toggleOutlineOpen = useAppStore((s) => s.toggleOutlineOpen);
   const zenMode = useAppStore((s) => s.zenMode);
   const toggleZenMode = useAppStore((s) => s.toggleZenMode);
   const pushToast = useAppStore((s) => s.pushToast);
@@ -227,6 +229,14 @@ export function EditorToolbar({
         label={t(lang, 'findInNote')}
         hint={`${t(lang, 'findInNote')} (Ctrl+F / Ctrl+H)`}
         onClick={() => withView((v) => openSearchPanel(v))}
+      />
+      <ToolbarButton
+        testId="tb-outline"
+        icon={<List size={13.5} />}
+        label={t(lang, 'outline')}
+        hint={t(lang, 'outline')}
+        active={outlineOpen}
+        onClick={toggleOutlineOpen}
       />
       <div className="yd-wb-seg" role="group" aria-label="Editor mode">
         {(

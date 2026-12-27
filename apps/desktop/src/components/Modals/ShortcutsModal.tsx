@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { Keyboard, X } from 'lucide-react';
 import { t } from '../../i18n';
 import { useAppStore } from '../../store/useAppStore';
@@ -51,6 +52,18 @@ export function ShortcutsModal() {
   const open = useAppStore((s) => s.shortcutsOpen);
   const setOpen = useAppStore((s) => s.setShortcutsOpen);
   const lang = useAppStore((s) => s.settings.language);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, setOpen]);
 
   if (!open) return null;
 

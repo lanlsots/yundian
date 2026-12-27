@@ -329,11 +329,12 @@ export function GraphCanvas(props: GraphCanvasProps) {
       else if (isSelected) stroke = pal.accent;
       else if (e.kind === 'embed') stroke = pal.edgeEmbed;
       else if (e.kind === 'relation') stroke = pal.edgeRelation;
+      else if (e.kind === 'semantic') stroke = themeKey === 'dark' ? '#c084fc' : '#7e22ce';
       else if (e.kind === 'tag') stroke = pal.edgeTag;
       else if (e.kind === 'unresolved') stroke = pal.edgeGhost;
 
       ctx.save();
-      ctx.globalAlpha = dimMode ? (highlighted ? 0.96 : 0.1) : isSelected ? 1 : 0.95;
+      ctx.globalAlpha = dimMode ? (highlighted ? 0.96 : 0.1) : isSelected ? 1 : e.kind === 'semantic' ? 0.72 : 0.95;
       ctx.beginPath();
       ctx.moveTo(x0, y0);
       ctx.quadraticCurveTo(cx, cy, x1, y1);
@@ -341,6 +342,8 @@ export function GraphCanvas(props: GraphCanvasProps) {
       ctx.lineWidth = onPath || isSelected ? 2.6 : e.kind === 'embed' ? 2.0 : Math.min(2.4, 1.25 + (e.weight - 1) * 0.35);
       if (e.kind === 'unresolved') {
         ctx.setLineDash([4.5, 4]);
+      } else if (e.kind === 'semantic') {
+        ctx.setLineDash([2.5, 3.5]);
       } else if (e.kind === 'relation' && !onPath) {
         ctx.setLineDash([6, 3]);
       }

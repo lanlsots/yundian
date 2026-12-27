@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import type {
+  EvolutionAction,
   GraphEdgeDto,
   GraphHealthReport,
   GraphLayoutMode,
@@ -73,6 +74,7 @@ interface GraphInspectorDrawerProps {
     bodySpan?: Span | null,
     expectedMatched?: string | null,
   ) => void;
+  onApplyEvolutionAction?: (action: EvolutionAction) => void;
 }
 
 export function GraphInspectorDrawer(props: GraphInspectorDrawerProps) {
@@ -243,9 +245,83 @@ export function GraphInspectorDrawer(props: GraphInspectorDrawerProps) {
           </div>
         )}
 
-        {/* Health Radar */}
+        {/* Health Radar + Recursive Knowledge Evolution */}
         {showHealth && props.health && (
           <div className="space-y-2.5">
+            {props.health.health_score !== undefined && (
+              <div
+                data-testid="graph-health-score-card"
+                className="rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)]/50 p-2.5 space-y-2"
+              >
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-[var(--text-primary)]">
+                    <Sparkles size={12} className="text-[var(--accent)]" />
+                    <span>知识库健康分</span>
+                  </div>
+                  <span className="font-mono text-base font-bold text-[var(--accent)]">
+                    {props.health.health_score}
+                    <span className="text-[10.5px] font-normal text-[var(--text-muted)]"> / 100</span>
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[10px]">
+                  {[
+                    ['连通度', props.health.connectivity_score ?? 0],
+                    ['内聚度', props.health.cohesion_score ?? 0],
+                    ['完整度', props.health.ghost_score ?? 0],
+                    ['元数据', props.health.metadata_score ?? 0],
+                  ].map(([lbl, val]) => (
+                    <div key={String(lbl)} className="space-y-0.5">
+                      <div className="flex justify-between text-[var(--text-muted)]">
+                        <span>{lbl}</span>
+                        <span className="font-mono">{val}</span>
+                      </div>
+                      <div className="h-1 rounded-full bg-[var(--bg-surface)] overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-[var(--accent)]"
+                          style={{ width: `${Math.min(100, Number(val))}%` }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {props.health.recommended_actions && props.health.recommended_actions.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="text-[10.5px] font-semibold text-[var(--text-muted)]">
+                  智能进化建议（应用后实时重评）
+                </div>
+                {props.health.recommended_actions.slice(0, 4).map((act, i) => (
+                  <div
+                    key={`${act.action_kind}-${act.target_title}-${i}`}
+                    data-testid="evolution-action-card"
+                    className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2 space-y-1"
+                  >
+                    <div className="text-[11px] text-[var(--text-secondary)] leading-snug">
+                      {act.reason}
+                    </div>
+                    <div className="flex items-center justify-between pt-0.5">
+                      <span className="text-[10px] font-mono text-[var(--success)]">
+                        预计 +{act.estimated_gain} 分
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => props.onApplyEvolutionAction?.(act)}
+                        className="px-2 py-0.5 rounded bg-[var(--accent)] text-[var(--text-inverse)] text-[10.5px] font-medium hover:bg-[var(--accent-hover)] cursor-pointer"
+                      >
+                        {act.action_kind === 'link_semantic'
+                          ? '一键建链'
+                          : act.action_kind === 'create_ghost'
+                            ? '创建词条'
+                            : '前往补充'}
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
             <div className="grid grid-cols-3 gap-1.5 text-center">
               <div className="rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] py-1.5">
                 <div className="text-sm font-semibold text-[var(--text-primary)]">{props.health.ghosts.length}</div>

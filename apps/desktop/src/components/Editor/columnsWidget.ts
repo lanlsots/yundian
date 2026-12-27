@@ -12,6 +12,7 @@ import {
   keymap,
   WidgetType,
 } from '@codemirror/view';
+import { runSmartEnter } from './editorCommands';
 import { codeHighlightExtension, livePreviewPlugin, resolveCodeLanguage } from './livePreview';
 import { richBlocksExtension } from './richBlocks';
 import {
@@ -136,7 +137,7 @@ class ColumnsWidget extends WidgetType {
         parent: cell,
         extensions: [
           history(),
-          keymap.of([...defaultKeymap, ...historyKeymap]),
+          keymap.of([{ key: 'Enter', run: runSmartEnter }, ...defaultKeymap, ...historyKeymap]),
           markdown({ codeLanguages: resolveCodeLanguage }),
           codeHighlightExtension(),
           EditorView.lineWrapping,

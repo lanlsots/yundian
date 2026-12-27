@@ -3,6 +3,8 @@ import {
   Activity,
   BookmarkPlus,
   ChevronDown,
+  Download,
+  History,
   Layers,
   Network,
   RotateCcw,
@@ -37,6 +39,10 @@ interface GraphToolbarProps {
   onToggleHulls: () => void;
   healthOpen: boolean;
   onToggleHealth: () => void;
+  replayOpen: boolean;
+  onToggleReplay: () => void;
+  onExportSvg: () => void;
+  onExportPng: () => void;
   onResetView: () => void;
   presets: GraphViewPreset[];
   onApplyPreset: (p: GraphViewPreset) => void;
@@ -110,6 +116,7 @@ export function GraphToolbar(props: GraphToolbarProps) {
     { kind: 'embed', label: t(lang, 'graphEdgeEmbed') },
     { kind: 'relation', label: t(lang, 'graphEdgeRelation') },
     { kind: 'unresolved', label: t(lang, 'graphEdgeGhost') },
+    { kind: 'semantic', label: lang === 'zh-CN' ? '语义相似' : 'Semantic' },
     { kind: 'tag', label: t(lang, 'graphEdgeTag') },
   ];
 
@@ -284,6 +291,42 @@ export function GraphToolbar(props: GraphToolbarProps) {
         >
           <Activity size={12} />
           <span>{t(lang, 'graphHealth')}</span>
+        </button>
+
+        <button
+          type="button"
+          data-testid="graph-replay-toggle"
+          onClick={props.onToggleReplay}
+          title={lang === 'zh-CN' ? '时间演化回放' : 'Evolution replay'}
+          className={`flex items-center gap-1 h-7 px-2 rounded-md border text-[11.5px] cursor-pointer ${
+            props.replayOpen
+              ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)]'
+              : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
+          }`}
+        >
+          <History size={12} />
+          <span>{lang === 'zh-CN' ? '演化' : 'Replay'}</span>
+        </button>
+
+        <button
+          type="button"
+          data-testid="graph-export-svg"
+          onClick={props.onExportSvg}
+          title={lang === 'zh-CN' ? '导出 SVG 矢量图' : 'Export SVG'}
+          className="flex items-center gap-1 h-7 px-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] text-[11px] font-mono cursor-pointer"
+        >
+          <Download size={11} />
+          <span>SVG</span>
+        </button>
+        <button
+          type="button"
+          data-testid="graph-export-png"
+          onClick={props.onExportPng}
+          title={lang === 'zh-CN' ? '导出高清 PNG 图片' : 'Export PNG'}
+          className="flex items-center gap-1 h-7 px-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] text-[11px] font-mono cursor-pointer"
+        >
+          <Download size={11} />
+          <span>PNG</span>
         </button>
 
         {!savingPreset ? (

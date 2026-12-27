@@ -5,6 +5,7 @@ import {
   CalendarDays,
   ChevronDown,
   ChevronRight,
+  Clock,
   Columns2,
   Copy,
   Database,
@@ -42,16 +43,22 @@ interface CtxMenuState {
   node: TreeNode;
 }
 
-function sortTreeNodes(nodes: TreeNode[], asc: boolean): TreeNode[] {
+type TreeSortMode = 'name-asc' | 'name-desc' | 'mtime-desc';
+
+function sortTreeNodes(nodes: TreeNode[], mode: TreeSortMode): TreeNode[] {
   const copy = nodes.map((n) =>
-    n.children.length > 0 ? { ...n, children: sortTreeNodes(n.children, asc) } : n,
+    n.children.length > 0 ? { ...n, children: sortTreeNodes(n.children, mode) } : n,
   );
   copy.sort((a, b) => {
     // Folders always precede files.
     if (a.kind === 'folder' && b.kind !== 'folder') return -1;
     if (a.kind !== 'folder' && b.kind === 'folder') return 1;
+    if (mode === 'mtime-desc') {
+      const diff = (b.mtime_ms ?? 0) - (a.mtime_ms ?? 0);
+      if (diff !== 0) return diff;
+    }
     const cmp = a.name.localeCompare(b.name, 'zh-CN', { numeric: true, sensitivity: 'base' });
-    return asc ? cmp : -cmp;
+    return mode === 'name-desc' ? -cmp : cmp;
   });
   return copy;
 }
@@ -108,7 +115,7 @@ export function Sidebar({
 
   const [sectionOpen, setSectionOpen] = useState({ files: true, dbs: true, tags: true });
   const [filterText, setFilterText] = useState('');
-  const [sortAsc, setSortAsc] = useState(true);
+  const [sortMode, setSortMode] = useState<TreeSortMode>('name-asc');
   const [dragPath, setDragPath] = useState<string | null>(null);
   const [dropFolder, setDropFolder] = useState<string | null>(null);
   const [ctxMenu, setCtxMenu] = useState<CtxMenuState | null>(null);
@@ -128,9 +135,9 @@ export function Sidebar({
   }, [ctxMenu]);
 
   const visibleTree = useMemo(() => {
-    const sorted = sortTreeNodes(tree, sortAsc);
+    const sorted = sortTreeNodes(tree, sortMode);
     return filterTreeNodes(sorted, filterText);
-  }, [tree, sortAsc, filterText]);
+  }, [tree, sortMode, filterText]);
 
   const copyText = (text: string) => {
     void navigator.clipboard?.writeText(text);
@@ -387,11 +394,29 @@ export function Sidebar({
         <button
           type="button"
           data-testid="sidebar-sort-btn"
-          onClick={() => setSortAsc((v) => !v)}
+          onClick={() =>
+            setSortMode((m) =>
+              m === 'name-asc' ? 'name-desc' : m === 'name-desc' ? 'mtime-desc' : 'name-asc',
+            )
+          }
           className="h-6.5 w-6.5 flex items-center justify-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer shrink-0"
-          title={sortAsc ? t(lang, 'sortByNameAsc') : t(lang, 'sortByNameDesc')}
+          title={
+            sortMode === 'name-asc'
+              ? t(lang, 'sortByNameAsc')
+              : sortMode === 'name-desc'
+                ? t(lang, 'sortByNameDesc')
+                : lang === 'zh-CN'
+                  ? '按修改时间降序'
+                  : 'Sort by modified time'
+          }
         >
-          {sortAsc ? <ArrowDownAZ size={12.5} /> : <ArrowUpZA size={12.5} />}
+          {sortMode === 'name-asc' ? (
+            <ArrowDownAZ size={12.5} />
+          ) : sortMode === 'name-desc' ? (
+            <ArrowUpZA size={12.5} />
+          ) : (
+            <Clock size={12} />
+          )}
         </button>
         <button
           type="button"

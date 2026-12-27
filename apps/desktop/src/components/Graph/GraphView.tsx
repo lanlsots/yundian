@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Pause, Play } from 'lucide-react';
 import { t } from '../../i18n';
-import { api } from '../../lib/ipc';
+import { api, hasBackend } from '../../lib/ipc';
 import {
   DEFAULT_GRAPH_SCOPE,
   isApiError,
+  type EvolutionAction,
   type GraphEdgeDto,
   type GraphHealthReport,
   type GraphLayoutMode,
@@ -23,6 +25,7 @@ import {
   type PositionedNode,
 } from './forceLayout';
 import { GraphCanvas } from './GraphCanvas';
+import { buildGraphSvgString, renderSvgToPngBlob } from './graphExport';
 import { GraphInspectorDrawer } from './GraphInspectorDrawer';
 import { GraphToolbar } from './GraphToolbar';
 
@@ -63,6 +66,11 @@ export function GraphView({ initialHealthOpen = false }: GraphViewProps) {
   const [pathDirected, setPathDirected] = useState(false);
   const [paths, setPaths] = useState<GraphPathResult[]>([]);
   const [activePathIdx, setActivePathIdx] = useState(0);
+
+  // Evolution replay state (chronological playback by node mtime_ms)
+  const [replayOpen, setReplayOpen] = useState(false);
+  const [replayPlaying, setReplayPlaying] = useState(false);
+  const [replayIdx, setReplayIdx] = useState<number>(0);
 
   // Preserve pinned/dragged node positions across hot refreshes so canvas never jumps.
   const posCacheRef = useRef<Map<string, { x: number; y: number; fx?: number | null; fy?: number | null }>>(
@@ -177,23 +185,159 @@ export function GraphView({ initialHealthOpen = false }: GraphViewProps) {
     }
   };
 
+  const replayDates = useMemo(() => {
+    const uniq = new Set<string>();
+    for (const n of payload?.nodes ?? []) {
+      if (n.kind === 'note' && n.mtime_ms > 0) {
+        const d = new Date(n.mtime_ms);
+        const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        uniq.add(key);
+      }
+    }
+    return Array.from(uniq).sort();
+  }, [payload]);
+
+  useEffect(() => {
+    if (replayDates.length > 0 && replayIdx >= replayDates.length) {
+      setReplayIdx(replayDates.length - 1);
+    }
+  }, [replayDates.length, replayIdx]);
+
+  useEffect(() => {
+    if (!replayOpen || !replayPlaying || replayDates.length <= 1) return;
+    const timer = window.setInterval(() => {
+      setReplayIdx((cur) => {
+        if (cur >= replayDates.length - 1) {
+          setReplayPlaying(false);
+          return cur;
+        }
+        return cur + 1;
+      });
+    }, 650);
+    return () => window.clearInterval(timer);
+  }, [replayOpen, replayPlaying, replayDates.length]);
+
+  const { visibleNodes, visibleEdges } = useMemo(() => {
+    const allN = payload?.nodes ?? [];
+    const allE = payload?.edges ?? [];
+    if (!replayOpen || replayDates.length === 0) {
+      return { visibleNodes: allN, visibleEdges: allE };
+    }
+    const cutoff = replayDates[Math.min(replayIdx, replayDates.length - 1)];
+    const keepIds = new Set<string>();
+    const keptNotes = allN.filter((n) => {
+      if (n.kind !== 'note') return false;
+      if (n.mtime_ms <= 0) return true;
+      const d = new Date(n.mtime_ms);
+      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      return key <= cutoff;
+    });
+    for (const n of keptNotes) keepIds.add(n.id);
+    const keptEdges = allE.filter((e) => keepIds.has(e.source) && keepIds.has(e.target));
+    return { visibleNodes: keptNotes, visibleEdges: keptEdges };
+  }, [payload, replayOpen, replayDates, replayIdx]);
+
   const handleInsertLink = async (
     srcRelPath: string,
     targetRelPath: string,
     bodySpan?: Span | null,
     expectedMatched?: string | null,
   ) => {
+    const beforeScore = health?.health_score;
     try {
       await api.graphInsertWikilink(srcRelPath, targetRelPath, bodySpan ?? null, expectedMatched ?? null, null);
-      pushToast('success', '已无损插入双链并更新图谱');
       await loadGraph();
       if (selectedNode?.rel_path) {
         const sug = await api.graphSuggestions(selectedNode.rel_path, 8);
         setSuggestions(sug);
       }
-      if (healthOpen) await loadHealth();
+      if (healthOpen) {
+        const nextHealth = await api.graphHealth();
+        setHealth(nextHealth);
+        if (beforeScore !== undefined && nextHealth.health_score !== undefined) {
+          const delta = nextHealth.health_score - beforeScore;
+          pushToast(
+            'success',
+            `已无损插入双链 · 健康分 ${beforeScore} → ${nextHealth.health_score}（${delta >= 0 ? `+${delta}` : delta}）`,
+          );
+          return;
+        }
+      }
+      pushToast('success', '已无损插入双链并更新图谱');
     } catch (e) {
       pushToast('error', isApiError(e) ? e.message : String(e));
+    }
+  };
+
+  const handleApplyEvolutionAction = async (action: EvolutionAction) => {
+    const beforeScore = health?.health_score;
+    if (action.action_kind === 'link_semantic' && action.src_rel_path && action.target_rel_path) {
+      await handleInsertLink(action.src_rel_path, action.target_rel_path, null, null);
+      return;
+    }
+    if (action.action_kind === 'create_ghost') {
+      await createNote(action.target_title);
+      await loadGraph();
+      const nextHealth = await api.graphHealth();
+      setHealth(nextHealth);
+      if (beforeScore !== undefined && nextHealth.health_score !== undefined) {
+        const delta = nextHealth.health_score - beforeScore;
+        pushToast(
+          'success',
+          `已创建「${action.target_title}」· 健康分 ${beforeScore} → ${nextHealth.health_score}（${delta >= 0 ? `+${delta}` : delta}）`,
+        );
+      }
+      return;
+    }
+    if (action.src_rel_path) {
+      await openNote(action.src_rel_path);
+    }
+  };
+
+  const handleExportSvg = async () => {
+    if (!payload) return;
+    const svg = buildGraphSvgString(visibleNodes, visibleEdges, positions, resolvedTheme);
+    try {
+      if (hasBackend()) {
+        const b64 = btoa(unescape(encodeURIComponent(svg)));
+        const dest = await api.dialogSaveFile('yundian-graph.svg', b64, 'svg');
+        if (dest) pushToast('success', `已导出 SVG: ${dest}`);
+      } else {
+        const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }));
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'yundian-graph.svg';
+        a.click();
+        URL.revokeObjectURL(url);
+        pushToast('success', '已导出 SVG 矢量图');
+      }
+    } catch (e) {
+      pushToast('error', String(e));
+    }
+  };
+
+  const handleExportPng = async () => {
+    if (!payload) return;
+    try {
+      const svg = buildGraphSvgString(visibleNodes, visibleEdges, positions, resolvedTheme);
+      const blob = await renderSvgToPngBlob(svg, 2);
+      if (hasBackend()) {
+        const buf = new Uint8Array(await blob.arrayBuffer());
+        let binary = '';
+        for (let i = 0; i < buf.length; i++) binary += String.fromCharCode(buf[i]);
+        const dest = await api.dialogSaveFile('yundian-graph.png', btoa(binary), 'png');
+        if (dest) pushToast('success', `已导出 PNG: ${dest}`);
+      } else {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'yundian-graph.png';
+        a.click();
+        URL.revokeObjectURL(url);
+        pushToast('success', '已导出 PNG 图片');
+      }
+    } catch (e) {
+      pushToast('error', String(e));
     }
   };
 
@@ -252,7 +396,7 @@ export function GraphView({ initialHealthOpen = false }: GraphViewProps) {
         onChangeWeightMode={setWeightMode}
         scope={scope}
         onChangeScope={setScope}
-        availableRelationKeys={payload?.stats.available_relation_keys ?? []}
+        availableRelationKeys={payload?.stats?.available_relation_keys ?? []}
         showLabels={showLabels}
         onToggleLabels={() => setShowLabels((v) => !v)}
         showHulls={showHulls}
@@ -262,6 +406,17 @@ export function GraphView({ initialHealthOpen = false }: GraphViewProps) {
           setHealthOpen((v) => !v);
           if (!healthOpen && layout === 'path_explorer') setLayout('cluster_force');
         }}
+        replayOpen={replayOpen}
+        onToggleReplay={() => {
+          setReplayOpen((prev) => {
+            const next = !prev;
+            if (next && replayDates.length > 0) setReplayIdx(replayDates.length - 1);
+            setReplayPlaying(false);
+            return next;
+          });
+        }}
+        onExportSvg={() => void handleExportSvg()}
+        onExportPng={() => void handleExportPng()}
         onResetView={() => {
           posCacheRef.current.clear();
           layoutKeyRef.current = '';
@@ -284,8 +439,8 @@ export function GraphView({ initialHealthOpen = false }: GraphViewProps) {
             </div>
           ) : (
             <GraphCanvas
-              nodes={payload?.nodes ?? []}
-              edges={payload?.edges ?? []}
+              nodes={visibleNodes}
+              edges={visibleEdges}
               clusters={payload?.clusters ?? []}
               positions={positions}
               weightMode={weightMode}
@@ -315,8 +470,8 @@ export function GraphView({ initialHealthOpen = false }: GraphViewProps) {
           {/* Subtle Graph Telemetry Pill */}
           {payload && (
             <div className="pointer-events-none absolute bottom-3 left-3 flex items-center gap-2.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)]/90 px-3 py-1 text-[11px] font-mono text-[var(--text-muted)] backdrop-blur-sm">
-              <span>{payload.stats.note_count} 笔记</span>
-              <span>{payload.stats.edge_count} 连边</span>
+              <span>{visibleNodes.filter((n) => n.kind === 'note').length} 笔记</span>
+              <span>{visibleEdges.length} 连边</span>
               <span>{payload.clusters.filter((c) => c.id !== 0).length} 簇</span>
               {payload.stats.orphan_count > 0 && (
                 <span>{payload.stats.orphan_count} 孤岛</span>
@@ -325,6 +480,41 @@ export function GraphView({ initialHealthOpen = false }: GraphViewProps) {
                 <span className="text-[var(--warning)]">{payload.stats.ghost_count} 缺口</span>
               )}
               <span>{payload.stats.compute_ms}ms</span>
+            </div>
+          )}
+
+          {/* Chronological Evolution Replay Scrubber */}
+          {replayOpen && replayDates.length > 0 && (
+            <div
+              data-testid="graph-replay-bar"
+              className="absolute bottom-3 right-3 flex items-center gap-2.5 rounded-full border border-[var(--accent-border)] bg-[var(--bg-surface)]/95 px-3 py-1.5 text-xs shadow-[var(--shadow-md)] backdrop-blur-sm"
+            >
+              <button
+                type="button"
+                data-testid="graph-replay-play"
+                onClick={() => {
+                  if (replayIdx >= replayDates.length - 1) setReplayIdx(0);
+                  setReplayPlaying((p) => !p);
+                }}
+                className="flex h-6 w-6 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--text-inverse)] cursor-pointer shrink-0"
+                aria-label={replayPlaying ? 'Pause' : 'Play'}
+              >
+                {replayPlaying ? <Pause size={11} /> : <Play size={11} />}
+              </button>
+              <input
+                type="range"
+                min={0}
+                max={Math.max(0, replayDates.length - 1)}
+                value={Math.min(replayIdx, replayDates.length - 1)}
+                onChange={(e) => {
+                  setReplayPlaying(false);
+                  setReplayIdx(Number(e.target.value));
+                }}
+                className="w-36 accent-[var(--accent)] cursor-pointer"
+              />
+              <span className="font-mono text-[11px] text-[var(--text-primary)] whitespace-nowrap">
+                {replayDates[Math.min(replayIdx, replayDates.length - 1)]}
+              </span>
             </div>
           )}
         </div>
@@ -367,6 +557,7 @@ export function GraphView({ initialHealthOpen = false }: GraphViewProps) {
             setSelectedNode(null);
           }}
           onInsertLink={(src, dst, sp, matched) => void handleInsertLink(src, dst, sp, matched)}
+          onApplyEvolutionAction={(act) => void handleApplyEvolutionAction(act)}
         />
       </div>
     </div>

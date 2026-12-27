@@ -10,6 +10,7 @@ pub enum GraphEdgeKind {
     Relation,
     Tag,
     Unresolved,
+    Semantic,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -184,6 +185,7 @@ pub enum GraphSuggestionKind {
     CoCitation,
     SharedTags,
     SharedRelations,
+    Semantic,
     Hybrid,
 }
 
@@ -249,6 +251,18 @@ pub struct HealthAmbiguousItem {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EvolutionAction {
+    /// `"link_semantic"`, `"create_ghost"`, or `"open_dead_end"`
+    pub action_kind: String,
+    pub priority: u8,
+    pub estimated_gain: u8,
+    pub src_rel_path: Option<String>,
+    pub target_rel_path: Option<String>,
+    pub target_title: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GraphHealthReport {
     pub orphans: Vec<HealthOrphanItem>,
     pub dead_ends: Vec<HealthDeadEndItem>,
@@ -257,6 +271,18 @@ pub struct GraphHealthReport {
     pub total_notes: usize,
     pub total_links: usize,
     pub density: f64,
+    #[serde(default)]
+    pub health_score: u8,
+    #[serde(default)]
+    pub connectivity_score: u8,
+    #[serde(default)]
+    pub cohesion_score: u8,
+    #[serde(default)]
+    pub ghost_score: u8,
+    #[serde(default)]
+    pub metadata_score: u8,
+    #[serde(default)]
+    pub recommended_actions: Vec<EvolutionAction>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
