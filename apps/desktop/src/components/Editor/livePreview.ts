@@ -404,10 +404,16 @@ class MarkdownImageWidget extends WidgetType {
   }
 }
 
+export interface AssetNoteContext {
+  notePath: string | null;
+  isStandalone: boolean;
+}
+
 class ImageEmbedWidget extends WidgetType {
   constructor(
     readonly target: string,
     readonly alt = '',
+    readonly getNoteContext?: () => AssetNoteContext,
   ) {
     super();
   }
@@ -420,7 +426,9 @@ class ImageEmbedWidget extends WidgetType {
     const img = document.createElement('img');
     img.alt = this.alt || this.target;
     img.addEventListener('load', () => view.requestMeasure());
-    const cached = imageCache.get(this.target);
+    const ctx = this.getNoteContext?.() ?? { notePath: null, isStandalone: false };
+    const cacheKey = `${ctx.isStandalone ? 's' : 'v'}:${ctx.notePath ?? ''}::${this.target}`;
+    const cached = imageCache.get(cacheKey);
     if (cached) {
       img.src = cached;
       wrap.appendChild(img);
@@ -430,9 +438,9 @@ class ImageEmbedWidget extends WidgetType {
       ph.textContent = `加载图片 ${this.target}…`;
       wrap.appendChild(ph);
       api
-        .assetReadDataUrl(this.target)
+        .assetReadDataUrl(this.target, ctx.notePath, ctx.isStandalone)
         .then((url) => {
-          imageCache.set(this.target, url);
+          imageCache.set(cacheKey, url);
           wrap.textContent = '';
           if (url) {
             img.src = url;
@@ -444,7 +452,7 @@ class ImageEmbedWidget extends WidgetType {
           view.requestMeasure();
         })
         .catch(() => {
-          imageCache.set(this.target, null);
+          imageCache.set(cacheKey, null);
           ph.textContent = `找不到本地图片：${this.target}`;
           view.requestMeasure();
         });
@@ -469,6 +477,7 @@ function collectDecorations(
   view: EditorView,
   onOpenLink: (rawTarget: string) => void,
   skipColumns: boolean,
+  getNoteContext?: () => AssetNoteContext,
 ): DecorationSet {
   const { docText, fmEnd, fences, maths: mathBlocks, tables: gfmTables, columns } =
     getCachedEditorDoc(view.state.doc);
@@ -724,7 +733,7 @@ function collectDecorations(
           items.push({
             from: lineFrom,
             to: lineTo,
-            deco: Decoration.replace({ widget: new ImageEmbedWidget(target) }),
+            deco: Decoration.replace({ widget: new ImageEmbedWidget(target, '', getNoteContext) }),
           });
           pos = lineTo + 1;
           continue;
@@ -762,7 +771,9 @@ function collectDecorations(
                 items.push({
                   from: sp.from,
                   to: sp.to,
-                  deco: Decoration.replace({ widget: new ImageEmbedWidget(cleanPath, sp.alt) }),
+                  deco: Decoration.replace({
+                    widget: new ImageEmbedWidget(cleanPath, sp.alt, getNoteContext),
+                  }),
                 });
               }
             }
@@ -943,18 +954,19 @@ function collectDecorations(
 export function livePreviewPlugin(
   onOpenLink: (rawTarget: string) => void,
   skipColumns = true,
+  getNoteContext?: () => AssetNoteContext,
 ) {
   return ViewPlugin.fromClass(
     class {
       decorations: DecorationSet;
       constructor(view: EditorView) {
-        this.decorations = collectDecorations(view, onOpenLink, skipColumns);
+        this.decorations = collectDecorations(view, onOpenLink, skipColumns, getNoteContext);
       }
       update(update: ViewUpdate) {
         // Never mutate inline replacement decorations mid-IME composition.
         if (update.view.composing) return;
         if (update.docChanged || update.selectionSet || update.viewportChanged || update.focusChanged) {
-          this.decorations = collectDecorations(update.view, onOpenLink, skipColumns);
+          this.decorations = collectDecorations(update.view, onOpenLink, skipColumns, getNoteContext);
         }
       }
     },

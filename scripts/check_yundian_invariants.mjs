@@ -289,6 +289,109 @@ for (const rel of [
   }
 }
 
+// 16. CLIPPER_NO_EVAL: browser web clipper must stay strictly zero-eval and XSS-safe.
+{
+  const clipperSrc = path.join(repoRoot, 'apps', 'web-clipper', 'src');
+  for (const file of walk(clipperSrc, ['.ts', '.tsx'])) {
+    if (file.endsWith('.test.ts') || file.endsWith('.test.tsx')) continue;
+    const text = fs.readFileSync(file, 'utf8');
+    if (/\beval\s*\(|new\s+Function|dangerouslySetInnerHTML/.test(text)) {
+      fail(
+        'CLIPPER_NO_EVAL',
+        file,
+        'Web clipper must never use eval(), new Function(), or dangerouslySetInnerHTML.',
+        'Use DOMParser, Turndown, and safe React JSX rendering.',
+      );
+    }
+  }
+}
+
+// 17. NATIVE_HOST_PATH_GUARD: native messaging host must guard paths and image bounds.
+{
+  const nh = read('crates/yundian-cli/src/native_host.rs');
+  if (!/RelPath::parse/.test(nh.text) || !/MAX_IMAGE_BYTES/.test(nh.text)) {
+    fail(
+      'NATIVE_HOST_PATH_GUARD',
+      nh.path,
+      'native_host.rs must validate paths via RelPath::parse and enforce MAX_IMAGE_BYTES.',
+      'Keep strict path traversal and image size/extension checks on native messaging writes.',
+    );
+  }
+}
+
+// 18. CLIPPER_DOWNLOADS_PERMISSION: MV3 fallback ZIP must declare downloads permission and fail loudly.
+{
+  const mf = JSON.parse(read('apps/web-clipper/public/manifest.json').text);
+  const perms = new Set(Array.isArray(mf.permissions) ? mf.permissions : []);
+  if (!perms.has('downloads')) {
+    fail(
+      'CLIPPER_DOWNLOADS_PERMISSION',
+      path.join(repoRoot, 'apps/web-clipper/public/manifest.json'),
+      "Missing 'downloads' permission in MV3 manifest (causes silent ZIP drop).",
+      "Add 'downloads' to permissions in apps/web-clipper/public/manifest.json.",
+    );
+  }
+  const sw = read('apps/web-clipper/src/background/serviceWorker.ts');
+  if (!/if\s*\(!chrome\.downloads\?\.download\)\s*\{\s*throw\b/.test(sw.text)) {
+    fail(
+      'CLIPPER_DOWNLOADS_PERMISSION',
+      sw.path,
+      'serviceWorker.ts must throw loudly if chrome.downloads.download is unavailable.',
+      'Never return ok:true without starting the browser download.',
+    );
+  }
+}
+
+// 19. CLIPPER_SW_NO_DOM: MV3 service worker must never bundle DOMParser / turndown.
+{
+  const sw = read('apps/web-clipper/src/background/serviceWorker.ts');
+  if (/markdown\/convert|turndown|DOMParser|createHTMLDocument/.test(sw.text)) {
+    fail(
+      'CLIPPER_SW_NO_DOM',
+      sw.path,
+      'serviceWorker.ts must not import Turndown or call DOMParser (MV3 Service Worker has no DOM).',
+      'Run articleToMarkdown() in Popup.tsx and pass markdownTemplate with __YD_IMG_<idx>__ placeholders.',
+    );
+  }
+}
+
+// 20. FOLDER_CRUD_GUARD: folder context menu must expose rename/delete and backend must guard system folders.
+{
+  const sb = read('apps/desktop/src/components/Sidebar/Sidebar.tsx');
+  const folderBranch = /ctxNode\.kind === 'folder' \? \([\s\S]*?\) : \(/.exec(sb.text)?.[0] ?? '';
+  if (!/onRename\(ctxNode\)/.test(folderBranch) || !/onDelete\(ctxNode\)/.test(folderBranch)) {
+    fail(
+      'FOLDER_CRUD_GUARD',
+      sb.path,
+      'Folder context menu is missing Rename or Move to Trash actions.',
+      'Expose both onRename(ctxNode) and onDelete(ctxNode) inside the folder context menu branch.',
+    );
+  }
+  const notes = read('src-tauri/src/service/notes.rs');
+  if (!/pub fn rename_folder/.test(notes.text) || !/pub fn delete_folder/.test(notes.text) || !/is_protected_folder/.test(notes.text)) {
+    fail(
+      'FOLDER_CRUD_GUARD',
+      notes.path,
+      'Missing rename_folder/delete_folder or is_protected_folder guard in notes.rs.',
+      'Keep protected-folder validation on both rename_folder and delete_folder.',
+    );
+  }
+}
+
+// 21. TRASH_EXCLUDED_FROM_SCAN: core-vault scan/watcher must ignore .yundian-trash.
+{
+  const cv = read('crates/core-vault/src/lib.rs');
+  const ignoredMatches = (cv.text.match(/\.yundian-trash/g) || []).length;
+  if (ignoredMatches < 2) {
+    fail(
+      'TRASH_EXCLUDED_FROM_SCAN',
+      cv.path,
+      `Expected '.yundian-trash' in both is_ignored_path and should_skip_dir_entry (found ${ignoredMatches}).`,
+      "Add '.yundian-trash' to both is_ignored_path and should_skip_dir_entry in crates/core-vault/src/lib.rs.",
+    );
+  }
+}
+
 if (failures.length > 0) {
   console.error(`INVARIANTS FAILED (${failures.length} violation(s)):`);
   for (const f of failures) {
@@ -297,4 +400,4 @@ if (failures.length > 0) {
   process.exit(1);
 }
 
-console.log('INVARIANTS PASSED (15/15 mechanical checks clean)');
+console.log('INVARIANTS PASSED (21/21 mechanical checks clean)');

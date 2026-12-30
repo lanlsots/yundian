@@ -6,6 +6,7 @@
 node_modules/
 apps/desktop/dist/
 apps/desktop/.vite/
+apps/web-clipper/dist/
 *.local
 
 # Tauri generated artifacts

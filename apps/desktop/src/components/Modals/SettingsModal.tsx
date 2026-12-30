@@ -288,6 +288,17 @@ export function SettingsModal() {
             <div className="text-[11px] text-[var(--text-muted)] leading-relaxed">
               {t(lang, 'fileAssocHint')}
             </div>
+            <div
+              data-testid="settings-clipper-hint"
+              className="mt-2 pt-2 border-t border-[var(--border-subtle)]/70 flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]"
+            >
+              <span>
+                {lang === 'zh-CN'
+                  ? '浏览器剪藏插件（Chrome / Edge）：支持公众号去广告 + 防盗链本地存图并自动打开。'
+                  : 'Web Clipper (Chrome / Edge): clips articles & WeChat posts with local images.'}
+              </span>
+              <span className="font-mono text-[10.5px] shrink-0">apps/web-clipper/dist</span>
+            </div>
           </div>
 
           {vault && (

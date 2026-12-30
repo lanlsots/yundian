@@ -77,6 +77,23 @@ pub fn folder_create(rel_path: String, state: State<'_, AppState>) -> ApiResult<
 }
 
 #[tauri::command]
+pub fn folder_rename(
+    old_rel_path: String,
+    new_rel_path: String,
+    update_backlinks: bool,
+    state: State<'_, AppState>,
+) -> ApiResult<RenameResult> {
+    state
+        .service
+        .rename_folder(&old_rel_path, &new_rel_path, update_backlinks)
+}
+
+#[tauri::command]
+pub fn folder_delete(rel_path: String, state: State<'_, AppState>) -> ApiResult<String> {
+    state.service.delete_folder(&rel_path)
+}
+
+#[tauri::command]
 pub fn note_save(
     rel_path: String,
     content: String,
@@ -143,9 +160,15 @@ pub fn asset_save_clipboard(
 #[tauri::command]
 pub fn asset_read_data_url(
     target: String,
+    note_path: Option<String>,
+    is_standalone: Option<bool>,
     state: State<'_, AppState>,
 ) -> ApiResult<Option<String>> {
-    state.service.read_asset_data_url(&target)
+    state.service.read_asset_data_url(
+        &target,
+        note_path.as_deref(),
+        is_standalone.unwrap_or(false),
+    )
 }
 
 #[tauri::command]

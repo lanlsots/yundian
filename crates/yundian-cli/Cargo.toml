@@ -6,6 +6,7 @@ license.workspace = true
 description = "Headless CLI and stdio MCP server reusing Yundian core crates"
 
 [dependencies]
+base64.workspace = true
 core-model.workspace = true
 core-parser.workspace = true
 core-vault.workspace = true
@@ -13,8 +14,12 @@ core-index.workspace = true
 core-query.workspace = true
 core-search.workspace = true
 core-graph.workspace = true
+directories.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.56.0"
 
 [dev-dependencies]
 tempfile.workspace = true

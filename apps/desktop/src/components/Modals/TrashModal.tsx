@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { RefreshCw, RotateCcw, Trash2, X } from 'lucide-react';
+import { FileText, Folder, RefreshCw, RotateCcw, Trash2, X } from 'lucide-react';
 import { t } from '../../i18n';
 import { api } from '../../lib/ipc';
 import type { TrashEntryDto } from '../../lib/types';
@@ -81,7 +81,7 @@ export function TrashModal() {
       await load();
       pushToast(
         'info',
-        lang === 'zh-CN' ? `已清空 ${count} 个文件` : `Purged ${count} items`,
+        lang === 'zh-CN' ? `已清空 ${count} 个项目` : `Purged ${count} items`,
       );
     } catch (e) {
       pushToast('error', String(e));
@@ -148,15 +148,23 @@ export function TrashModal() {
                 data-testid="trash-row"
                 className="flex items-center justify-between gap-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2"
               >
-                <div className="min-w-0 flex-1">
-                  <div className="text-xs font-medium text-[var(--text-primary)] truncate">
-                    {entry.original_rel_path}
-                  </div>
-                  <div className="text-[10.5px] font-mono text-[var(--text-muted)] mt-0.5">
-                    {formatBytes(entry.size_bytes)} ·{' '}
-                    {entry.deleted_at_ms > 0
-                      ? new Date(entry.deleted_at_ms).toLocaleString()
-                      : entry.trash_name}
+                <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                  {entry.is_dir ? (
+                    <Folder size={15} className="shrink-0 text-[var(--accent)]" />
+                  ) : (
+                    <FileText size={15} className="shrink-0 text-[var(--text-muted)]" />
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-medium text-[var(--text-primary)] truncate">
+                      {entry.original_rel_path}
+                    </div>
+                    <div className="text-[10.5px] font-mono text-[var(--text-muted)] mt-0.5">
+                      {entry.is_dir ? (lang === 'zh-CN' ? '文件夹 · ' : 'Folder · ') : ''}
+                      {formatBytes(entry.size_bytes)} ·{' '}
+                      {entry.deleted_at_ms > 0
+                        ? new Date(entry.deleted_at_ms).toLocaleString()
+                        : entry.trash_name}
+                    </div>
                   </div>
                 </div>
                 <div className="flex items-center gap-1 shrink-0">

@@ -222,3 +222,124 @@ export function computeMovedRelPath(oldRelPath: string, targetFolder: string): s
   if (normFolder === normOld || normFolder.startsWith(`${normOld}/`)) return null;
   return normFolder ? `${normFolder}/${fileName}` : fileName;
 }
+
+export function remapPathForFolderRename(
+  relPath: string,
+  oldFolder: string,
+  newFolder: string,
+): string | null {
+  const pSegs = relPath.split('/');
+  const oSegs = oldFolder.split('/');
+  if (pSegs.length < oSegs.length) return null;
+  const matches = oSegs.every((seg, i) => seg.toLowerCase() === pSegs[i].toLowerCase());
+  if (!matches) return null;
+  if (pSegs.length === oSegs.length) return newFolder;
+  return `${newFolder}/${pSegs.slice(oSegs.length).join('/')}`;
+}
+
+export function isPathUnderFolder(relPath: string, folder: string): boolean {
+  const pSegs = relPath.split('/');
+  const fSegs = folder.split('/');
+  if (pSegs.length < fSegs.length) return false;
+  return fSegs.every((seg, i) => seg.toLowerCase() === pSegs[i].toLowerCase());
+}
+
+export function remapStateForFolderRename(
+  state: {
+    tabs: OpenTab[];
+    activeTabId: string | null;
+    secondaryTabId: string | null;
+    navHistory: NavHistory;
+    expandedFolders: Record<string, boolean>;
+    recentNotePaths: string[];
+  },
+  oldFolder: string,
+  newFolder: string,
+) {
+  let activeTabId = state.activeTabId;
+  let secondaryTabId = state.secondaryTabId;
+  let navHistory = state.navHistory;
+
+  const tabs = state.tabs.map((tab) => {
+    if (tab.kind !== 'note' && tab.kind !== 'database') return tab;
+    const nextRel = remapPathForFolderRename(tab.rel_path, oldFolder, newFolder);
+    if (!nextRel) return tab;
+    const prefix = tab.kind === 'database' ? 'db' : tab.kind;
+    const nextId = `${prefix}:${nextRel}`;
+    if (activeTabId === tab.id) activeTabId = nextId;
+    if (secondaryTabId === tab.id) secondaryTabId = nextId;
+    navHistory = replaceNavHistoryId(navHistory, tab.id, nextId);
+    return { ...tab, id: nextId, rel_path: nextRel };
+  });
+
+  const expandedFolders: Record<string, boolean> = {};
+  for (const [k, v] of Object.entries(state.expandedFolders)) {
+    const mapped = remapPathForFolderRename(k, oldFolder, newFolder);
+    expandedFolders[mapped ?? k] = v;
+  }
+
+  const recentNotePaths = state.recentNotePaths.map(
+    (p) => remapPathForFolderRename(p, oldFolder, newFolder) ?? p,
+  );
+
+  return { tabs, activeTabId, secondaryTabId, navHistory, expandedFolders, recentNotePaths };
+}
+
+export function removeStateUnderFolder(
+  state: {
+    tabs: OpenTab[];
+    activeTabId: string | null;
+    secondaryTabId: string | null;
+    navHistory: NavHistory;
+    expandedFolders: Record<string, boolean>;
+    recentNotePaths: string[];
+  },
+  folder: string,
+) {
+  const removedIdx = state.tabs.findIndex(
+    (tab) =>
+      (tab.kind === 'note' || tab.kind === 'database') &&
+      isPathUnderFolder(tab.rel_path, folder),
+  );
+  const removedIds = new Set(
+    state.tabs
+      .filter(
+        (tab) =>
+          (tab.kind === 'note' || tab.kind === 'database') &&
+          isPathUnderFolder(tab.rel_path, folder),
+      )
+      .map((tab) => tab.id),
+  );
+  const tabs = state.tabs.filter((tab) => !removedIds.has(tab.id));
+  const validIds = new Set(tabs.map((tab) => tab.id));
+
+  let activeTabId = state.activeTabId;
+  if (activeTabId && removedIds.has(activeTabId)) {
+    const fallback =
+      tabs[Math.min(Math.max(removedIdx, 0), Math.max(tabs.length - 1, 0))] ?? null;
+    activeTabId = fallback?.id ?? null;
+  }
+  const secondaryTabId =
+    state.secondaryTabId &&
+    validIds.has(state.secondaryTabId) &&
+    state.secondaryTabId !== activeTabId
+      ? state.secondaryTabId
+      : null;
+
+  const navHistory = pruneNavHistory(state.navHistory, validIds);
+  const expandedFolders: Record<string, boolean> = {};
+  for (const [k, v] of Object.entries(state.expandedFolders)) {
+    if (!isPathUnderFolder(k, folder)) expandedFolders[k] = v;
+  }
+  const recentNotePaths = state.recentNotePaths.filter((p) => !isPathUnderFolder(p, folder));
+
+  return {
+    tabs,
+    activeTabId,
+    secondaryTabId,
+    navHistory,
+    expandedFolders,
+    recentNotePaths,
+    removedIds,
+  };
+}

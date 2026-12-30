@@ -1,3 +1,5 @@
+mod native_host;
+
 use std::io::{self, BufRead, Write};
 use std::path::Path;
 
@@ -53,6 +55,8 @@ fn print_usage() {
          \tyundian-cli sync-export --vault <dir> --out <snapshot.json>\n\
          \tyundian-cli sync-merge --vault <dir> --in <snapshot.json> [--base <base.json>]\n\
          \tyundian-cli plugins --vault <dir>\n\
+         \tyundian-cli native-host\n\
+         \tyundian-cli install-clipper-host --extension-id <32-char-id>\n\
          \tyundian-cli mcp --vault <dir>",
         env!("CARGO_PKG_VERSION")
     );
@@ -481,6 +485,29 @@ fn main() {
     };
     if cmd == "--help" || cmd == "-h" {
         print_usage();
+        return;
+    }
+    // Chrome & Edge invoke Native Messaging binaries directly with `chrome-extension://<id>/`
+    // (no subcommand flag), per the official Native Messaging specification.
+    if cmd == "native-host" || cmd.starts_with("chrome-extension://") {
+        if let Err(err) = native_host::run_native_host_stdio() {
+            eprintln!("Error: {err}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    if cmd == "install-clipper-host" {
+        let Some(ext_id) = flag_value(&args, "--extension-id") else {
+            eprintln!("Missing required --extension-id <32-char-id>");
+            std::process::exit(1);
+        };
+        match native_host::install_clipper_host(&ext_id) {
+            Ok(info) => println!("{}", serde_json::to_string_pretty(&info).unwrap()),
+            Err(err) => {
+                eprintln!("Error: {err}");
+                std::process::exit(1);
+            }
+        }
         return;
     }
     let Some(vault_path) = flag_value(&args, "--vault") else {

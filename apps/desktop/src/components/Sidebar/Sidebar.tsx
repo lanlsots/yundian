@@ -158,7 +158,7 @@ export function Sidebar({
     e.preventDefault();
     e.stopPropagation();
     const x = Math.min(e.clientX, window.innerWidth - 204);
-    const y = Math.min(e.clientY, window.innerHeight - 250);
+    const y = Math.min(e.clientY, window.innerHeight - 330);
     setCtxMenu({ x: Math.max(8, x), y: Math.max(8, y), node });
   };
 
@@ -204,17 +204,41 @@ export function Sidebar({
               />
               <span className="truncate">{node.name}</span>
             </div>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onNewNote(node.rel_path);
-              }}
-              className="opacity-0 group-hover:opacity-100 p-0.5 rounded hover:bg-[var(--bg-subtle)] text-[var(--text-muted)] cursor-pointer"
-              title={t(lang, 'newNote')}
-            >
-              <FilePlus2 size={12} />
-            </button>
+            <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onNewNote(node.rel_path);
+                }}
+                className="p-0.5 rounded hover:bg-[var(--bg-subtle)] text-[var(--text-muted)] cursor-pointer"
+                title={t(lang, 'newNote')}
+              >
+                <FilePlus2 size={12} />
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onRename(node);
+                }}
+                className="p-0.5 rounded hover:bg-[var(--bg-subtle)] text-[var(--text-muted)] cursor-pointer"
+                title={t(lang, 'rename')}
+              >
+                <Pencil size={11} />
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onDelete(node);
+                }}
+                className="p-0.5 rounded hover:bg-[var(--danger-soft)] hover:text-[var(--danger)] text-[var(--text-muted)] cursor-pointer"
+                title={t(lang, 'delete')}
+              >
+                <Trash2 size={11} />
+              </button>
+            </div>
           </div>
           {isOpen && node.children.map((child) => renderNode(child, depth + 1))}
         </div>
@@ -577,8 +601,11 @@ export function Sidebar({
               <CtxItem icon={<FolderPlus size={13} />} label={t(lang, 'newFolder')} onClick={() => { setCtxMenu(null); onNewFolder(ctxNode.rel_path); }} />
               <CtxItem icon={<Database size={13} />} label={t(lang, 'newDatabase')} onClick={() => { setCtxMenu(null); onNewDb(ctxNode.rel_path); }} />
               <div className="yd-ctx-divider" />
+              <CtxItem icon={<Pencil size={13} />} label={t(lang, 'rename')} onClick={() => { setCtxMenu(null); onRename(ctxNode); }} />
               <CtxItem icon={<Copy size={13} />} label={t(lang, 'copyRelPath')} onClick={() => { setCtxMenu(null); copyText(ctxNode.rel_path); }} />
               <CtxItem icon={<FolderOpen size={13} />} label={t(lang, 'revealInExplorer')} onClick={() => { setCtxMenu(null); void api.revealInExplorer(ctxNode.rel_path); }} />
+              <div className="yd-ctx-divider" />
+              <CtxItem danger icon={<Trash2 size={13} />} label={t(lang, 'delete')} onClick={() => { setCtxMenu(null); onDelete(ctxNode); }} />
             </>
           ) : (
             <>

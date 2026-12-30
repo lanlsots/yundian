@@ -203,9 +203,54 @@ pub(super) fn save_trash_manifest(
         .map_err(|e| ApiError::simple("io", e.to_string()))
 }
 
+pub(super) fn is_protected_folder(rel: &RelPath) -> bool {
+    rel.as_str().split('/').any(|seg| {
+        matches!(
+            seg,
+            ".git" | ".yundian" | ".yundian-trash" | ".obsidian" | "node_modules"
+        ) || seg.starts_with(".yundian-tmp-")
+    })
+}
+
+pub(super) fn remap_folder_prefix(
+    path: &str,
+    old_folder: &str,
+    new_folder: &str,
+) -> Option<String> {
+    let p_segs: Vec<&str> = path.split('/').collect();
+    let o_segs: Vec<&str> = old_folder.split('/').collect();
+    if p_segs.len() < o_segs.len() {
+        return None;
+    }
+    let prefix_matches = o_segs
+        .iter()
+        .zip(p_segs.iter())
+        .all(|(o, p)| o.to_lowercase() == p.to_lowercase());
+    if !prefix_matches {
+        return None;
+    }
+    if p_segs.len() == o_segs.len() {
+        Some(new_folder.to_string())
+    } else {
+        let rest = p_segs[o_segs.len()..].join("/");
+        Some(format!("{new_folder}/{rest}"))
+    }
+}
+
+pub(super) fn dir_size_bytes(dir: &Path) -> u64 {
+    walkdir::WalkDir::new(dir)
+        .follow_links(false)
+        .into_iter()
+        .filter_map(Result::ok)
+        .filter(|e| e.file_type().is_file())
+        .filter_map(|e| e.metadata().ok().map(|m| m.len()))
+        .sum()
+}
+
 pub(super) fn pick_non_conflicting_rel_path(
     vault: &VaultManager,
     preferred: &str,
+    is_dir: bool,
 ) -> ApiResult<RelPath> {
     let base_rel = validate_safe_rel_path(vault, preferred)?;
     if !vault.resolve(&base_rel).exists() {
@@ -216,7 +261,9 @@ pub(super) fn pick_non_conflicting_rel_path(
         Some((p, f)) => (Some(p), f),
         None => (None, full),
     };
-    let (stem, ext) = if let Some(stripped) = file_name.strip_suffix(".ydbase.yaml") {
+    let (stem, ext) = if is_dir {
+        (file_name, "")
+    } else if let Some(stripped) = file_name.strip_suffix(".ydbase.yaml") {
         (stripped, ".ydbase.yaml")
     } else if let Some((s, _)) = file_name.rsplit_once('.') {
         (s, &file_name[s.len()..])

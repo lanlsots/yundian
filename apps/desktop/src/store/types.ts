@@ -112,6 +112,8 @@ export interface AppState {
   createDatabase: (folder: string, name: string) => Promise<void>;
   renameFile: (oldPath: string, newPath: string, updateBacklinks: boolean) => Promise<void>;
   deleteFile: (relPath: string) => Promise<void>;
+  renameFolder: (oldPath: string, newPath: string, updateBacklinks: boolean) => Promise<void>;
+  deleteFolder: (relPath: string) => Promise<void>;
 
   setNoteDraft: (content: string) => void;
   saveActiveNote: (forceOverwrite?: boolean) => Promise<void>;

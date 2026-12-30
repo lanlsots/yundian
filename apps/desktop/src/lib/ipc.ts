@@ -89,6 +89,9 @@ export const api = {
   noteRead: (relPath: string) => call<NoteDocument>('note_read', { relPath }),
   noteCreate: (relPath: string, content?: string) => call<NoteDocument>('note_create', { relPath, content }),
   folderCreate: (relPath: string) => call<string>('folder_create', { relPath }),
+  folderRename: (oldRelPath: string, newRelPath: string, updateBacklinks: boolean) =>
+    call<RenameResult>('folder_rename', { oldRelPath, newRelPath, updateBacklinks }),
+  folderDelete: (relPath: string) => call<string>('folder_delete', { relPath }),
   noteSave: (relPath: string, content: string, expectedSha?: string | null) =>
     call<NoteSaveResult>('note_save', { relPath, content, expectedSha: expectedSha ?? null }),
   notePatchFrontmatter: (
@@ -125,7 +128,16 @@ export const api = {
 
   assetSaveClipboard: (base64Data: string, ext: string) =>
     call<string>('asset_save_clipboard', { base64Data, ext }),
-  assetReadDataUrl: (target: string) => call<string | null>('asset_read_data_url', { target }),
+  assetReadDataUrl: (
+    target: string,
+    notePath?: string | null,
+    isStandalone = false,
+  ) =>
+    call<string | null>('asset_read_data_url', {
+      target,
+      notePath: notePath ?? null,
+      isStandalone,
+    }),
 
   searchNotes: (query: SearchQuery) => call<SearchHit[]>('search_notes', { query }),
   noteBacklinks: (relPath: string) => call<BacklinkEntry[]>('note_backlinks', { relPath }),

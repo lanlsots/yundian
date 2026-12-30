@@ -1,0 +1,36 @@
+{
+  "manifest_version": 3,
+  "name": "Yundian Web Clipper（云点剪藏）",
+  "version": "0.1.0",
+  "description": "将网页与微信公众号文章清洗广告后保存为干净的 Markdown + 本地图片，并一键在 Yundian（云点）中打开预览。",
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "剪藏到云点 Yundian",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png"
+    }
+  },
+  "options_page": "options.html",
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "storage",
+    "downloads",
+    "declarativeNetRequestWithHostAccess",
+    "nativeMessaging",
+    "offscreen"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ]
+}

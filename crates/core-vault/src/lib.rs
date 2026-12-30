@@ -335,7 +335,10 @@ pub(crate) fn to_rel_path(root: &Path, abs: &Path) -> CoreResult<RelPath> {
 pub(crate) fn is_ignored_path(rel: &RelPath) -> bool {
     for seg in rel.as_str().split('/') {
         if seg.starts_with(".yundian-tmp-")
-            || matches!(seg, ".git" | ".yundian" | ".obsidian" | "node_modules")
+            || matches!(
+                seg,
+                ".git" | ".yundian" | ".yundian-trash" | ".obsidian" | "node_modules"
+            )
         {
             return true;
         }
@@ -350,8 +353,10 @@ fn should_skip_dir_entry(path: &Path, root: &Path) -> bool {
     path.file_name()
         .and_then(|n| n.to_str())
         .is_some_and(|name| {
-            matches!(name, ".git" | ".yundian" | ".obsidian" | "node_modules")
-                || name.starts_with(".yundian-tmp-")
+            matches!(
+                name,
+                ".git" | ".yundian" | ".yundian-trash" | ".obsidian" | "node_modules"
+            ) || name.starts_with(".yundian-tmp-")
         })
 }
 

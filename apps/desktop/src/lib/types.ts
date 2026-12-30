@@ -522,6 +522,7 @@ export interface TrashEntryDto {
   original_rel_path: string;
   size_bytes: number;
   deleted_at_ms: number;
+  is_dir?: boolean;
 }
 
 export interface StandaloneNoteDocument {

@@ -23,6 +23,8 @@ export function ActionModal({ request, onClose }: ActionModalProps) {
   const createDatabase = useAppStore((s) => s.createDatabase);
   const renameFile = useAppStore((s) => s.renameFile);
   const deleteFile = useAppStore((s) => s.deleteFile);
+  const renameFolder = useAppStore((s) => s.renameFolder);
+  const deleteFolder = useAppStore((s) => s.deleteFolder);
 
   const [value, setValue] = useState('');
   const [updateBacklinks, setUpdateBacklinks] = useState(true);
@@ -30,7 +32,11 @@ export function ActionModal({ request, onClose }: ActionModalProps) {
   useEffect(() => {
     if (!request) return;
     if (request.kind === 'rename') {
-      setValue(request.node.rel_path.replace(/\.(md|markdown|ydbase\.yaml)$/i, ''));
+      setValue(
+        request.node.kind === 'folder'
+          ? request.node.rel_path
+          : request.node.rel_path.replace(/\.(md|markdown|ydbase\.yaml)$/i, ''),
+      );
       setUpdateBacklinks(true);
     } else if (request.kind === 'new-note') {
       setValue(request.folder ? `${request.folder}/未命名笔记` : '未命名笔记');
@@ -53,9 +59,17 @@ export function ActionModal({ request, onClose }: ActionModalProps) {
     } else if (request.kind === 'new-db' && value.trim()) {
       void createDatabase(request.folder || value.trim(), value.trim());
     } else if (request.kind === 'rename' && value.trim()) {
-      void renameFile(request.node.rel_path, value.trim(), updateBacklinks);
+      if (request.node.kind === 'folder') {
+        void renameFolder(request.node.rel_path, value.trim(), updateBacklinks);
+      } else {
+        void renameFile(request.node.rel_path, value.trim(), updateBacklinks);
+      }
     } else if (request.kind === 'delete') {
-      void deleteFile(request.node.rel_path);
+      if (request.node.kind === 'folder') {
+        void deleteFolder(request.node.rel_path);
+      } else {
+        void deleteFile(request.node.rel_path);
+      }
     }
     onClose();
   };
@@ -68,7 +82,7 @@ export function ActionModal({ request, onClose }: ActionModalProps) {
         : request.kind === 'new-db'
           ? t(lang, 'newDatabase')
           : request.kind === 'rename'
-            ? t(lang, 'renameTitle')
+            ? t(lang, request.node.kind === 'folder' ? 'renameFolderTitle' : 'renameTitle')
             : t(lang, 'delete');
 
   return (
@@ -84,7 +98,7 @@ export function ActionModal({ request, onClose }: ActionModalProps) {
         <h3 className="text-[14px] font-semibold">{title}</h3>
         {request.kind === 'delete' ? (
           <p className="text-xs text-[var(--text-secondary)]">
-            {t(lang, 'deleteConfirm')}
+            {t(lang, request.node.kind === 'folder' ? 'deleteFolderConfirm' : 'deleteConfirm')}
             <br />
             <code className="mt-1 inline-block font-mono text-[var(--text-primary)]">
               {request.node.rel_path}
@@ -102,7 +116,7 @@ export function ActionModal({ request, onClose }: ActionModalProps) {
               }}
               className="w-full rounded-md border border-[var(--accent-border)] bg-[var(--bg-canvas)] px-3 py-2 text-[13px] outline-none"
             />
-            {request.kind === 'rename' && request.node.kind === 'note' && (
+            {request.kind === 'rename' && (request.node.kind === 'note' || request.node.kind === 'folder') && (
               <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
                 <input
                   type="checkbox"

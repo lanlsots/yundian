@@ -144,7 +144,13 @@ export function YundianEditor({ onRequestNewDb }: YundianEditorProps) {
         }),
         embedWidgetExtension(renderEmbeddedDatabase, (dbRel) => openDatabaseRef.current(dbRel)),
         richBlocksExtension(handleOpenLink, true, () => useAppStore.getState().resolvedTheme),
-        livePreviewPlugin(handleOpenLink, true),
+        livePreviewPlugin(handleOpenLink, true, () => {
+          const cur = useAppStore.getState().activeNote;
+          return {
+            notePath: cur?.relPath ?? null,
+            isStandalone: Boolean(cur?.standalone),
+          };
+        }),
       ];
       return mode === 'live' ? [...base, blockDragExtension()] : base;
     };
@@ -358,7 +364,13 @@ export function YundianEditor({ onRequestNewDb }: YundianEditorProps) {
             }),
             embedWidgetExtension(renderEmbeddedDatabase, (dbRel) => openDatabaseRef.current(dbRel)),
             richBlocksExtension(handleOpenLink, true, () => useAppStore.getState().resolvedTheme),
-            livePreviewPlugin(handleOpenLink, true),
+            livePreviewPlugin(handleOpenLink, true, () => {
+              const cur = useAppStore.getState().activeNote;
+              return {
+                notePath: cur?.relPath ?? null,
+                isStandalone: Boolean(cur?.standalone),
+              };
+            }),
             ...(editorMode === 'live' ? [blockDragExtension()] : []),
           ];
     const editableExts =

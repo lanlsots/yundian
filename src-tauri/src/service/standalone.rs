@@ -127,7 +127,7 @@ impl AppService {
         Ok(rel.as_str().to_string())
     }
 
-    fn verify_allowed_standalone(&self, raw_path: &str) -> ApiResult<PathBuf> {
+    pub(super) fn verify_allowed_standalone(&self, raw_path: &str) -> ApiResult<PathBuf> {
         let path = PathBuf::from(raw_path.trim());
         if !is_markdown_path(&path) {
             return Err(ApiError::simple(

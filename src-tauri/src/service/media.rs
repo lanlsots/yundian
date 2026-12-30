@@ -40,22 +40,90 @@ impl AppService {
         Ok(rel.as_str().to_string())
     }
 
-    pub fn read_asset_data_url(&self, target: &str) -> ApiResult<Option<String>> {
-        let guard = self.vault.lock().unwrap_or_else(|e| e.into_inner());
-        let v = guard.as_ref().ok_or_else(no_vault_err)?;
-        let rel = match validate_safe_rel_path(&v.manager, target) {
-            Ok(r) => r,
-            Err(_) => return Ok(None),
-        };
-        let mut abs = v.manager.resolve(&rel);
-        if !abs.exists() {
-            let assets_rel = RelPath::parse(&format!("assets/{}", rel.file_name()))
-                .map_err(ApiError::from_core)?;
-            abs = v.manager.resolve(&assets_rel);
-        }
-        if !abs.exists() || !abs.is_file() {
+    pub fn read_asset_data_url(
+        &self,
+        target: &str,
+        note_path: Option<&str>,
+        is_standalone: bool,
+    ) -> ApiResult<Option<String>> {
+        let normalized_target = target
+            .trim()
+            .replace('\\', "/")
+            .split(['?', '#'])
+            .next()
+            .unwrap_or("")
+            .trim_start_matches("./")
+            .to_string();
+        if normalized_target.is_empty()
+            || normalized_target.contains('\0')
+            || normalized_target.starts_with('/')
+            || normalized_target.contains(':')
+            || normalized_target.split('/').any(|s| s == "..")
+        {
             return Ok(None);
         }
+
+        let abs = if is_standalone {
+            let Some(np) = note_path else {
+                return Ok(None);
+            };
+            let canon_note = match self.verify_allowed_standalone(np) {
+                Ok(p) => p,
+                Err(_) => return Ok(None),
+            };
+            let Some(parent) = canon_note.parent() else {
+                return Ok(None);
+            };
+            let canon_parent = match fs::canonicalize(parent) {
+                Ok(p) => p,
+                Err(_) => return Ok(None),
+            };
+            let candidate = canon_parent.join(&normalized_target);
+            let Ok(canon_img) = fs::canonicalize(&candidate) else {
+                return Ok(None);
+            };
+            if !canon_img.starts_with(&canon_parent) || !canon_img.is_file() {
+                return Ok(None);
+            }
+            canon_img
+        } else {
+            let guard = self.vault.lock().unwrap_or_else(|e| e.into_inner());
+            let v = guard.as_ref().ok_or_else(no_vault_err)?;
+            let mut found = None;
+            // 1. Prefer note-relative path (e.g. Clippings/note.md -> Clippings/assets/img.png).
+            if let Some(np) = note_path
+                && let Ok(note_rel) = validate_safe_rel_path(&v.manager, np)
+                && let Some((dir, _)) = note_rel.as_str().rsplit_once('/')
+                && let Ok(rel_from_note) =
+                    validate_safe_rel_path(&v.manager, &format!("{dir}/{normalized_target}"))
+            {
+                let p = v.manager.resolve(&rel_from_note);
+                if p.exists() && p.is_file() {
+                    found = Some(p);
+                }
+            }
+            // 2. Fall back to vault-root path and flat assets/<filename>.
+            if found.is_none()
+                && let Ok(rel) = validate_safe_rel_path(&v.manager, &normalized_target)
+            {
+                let p = v.manager.resolve(&rel);
+                if p.exists() && p.is_file() {
+                    found = Some(p);
+                } else {
+                    let assets_rel = RelPath::parse(&format!("assets/{}", rel.file_name()))
+                        .map_err(ApiError::from_core)?;
+                    let ap = v.manager.resolve(&assets_rel);
+                    if ap.exists() && ap.is_file() {
+                        found = Some(ap);
+                    }
+                }
+            }
+            match found {
+                Some(p) => p,
+                None => return Ok(None),
+            }
+        };
+
         let ext = abs
             .extension()
             .and_then(|e| e.to_str())

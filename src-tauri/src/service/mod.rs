@@ -33,6 +33,8 @@ pub struct TrashEntryDto {
     pub original_rel_path: String,
     pub size_bytes: u64,
     pub deleted_at_ms: i64,
+    #[serde(default)]
+    pub is_dir: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

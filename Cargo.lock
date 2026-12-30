@@ -4742,6 +4742,7 @@ dependencies = [
 name = "yundian-cli"
 version = "0.5.0"
 dependencies = [
+ "base64 0.22.1",
  "core-graph",
  "core-index",
  "core-model",
@@ -4749,9 +4750,11 @@ dependencies = [
  "core-query",
  "core-search",
  "core-vault",
+ "directories",
  "serde",
  "serde_json",
  "tempfile",
+ "winreg",
 ]
 
 [[package]]

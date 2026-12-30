@@ -2,8 +2,12 @@ import { describe, expect, it } from 'vitest';
 import {
   computeMovedRelPath,
   emptyNavHistory,
+  isPathUnderFolder,
   pruneNavHistory,
   pushNavHistory,
+  remapPathForFolderRename,
+  remapStateForFolderRename,
+  removeStateUnderFolder,
   replaceNavHistoryId,
   sanitizeWorkspaceSession,
   stepNavHistory,
@@ -68,5 +72,53 @@ describe('workspaceSession & navHistory', () => {
     expect(computeMovedRelPath('Projects/a.md', 'Projects')).toBeNull();
     expect(computeMovedRelPath('a.md', '')).toBeNull();
     expect(computeMovedRelPath('Projects', 'Projects/Sub')).toBeNull();
+  });
+
+  it('remaps and removes tabs, nav history, expanded folders, and recents without prefix collisions', () => {
+    expect(remapPathForFolderRename('Docs/a.md', 'Docs', 'Archive')).toBe('Archive/a.md');
+    expect(remapPathForFolderRename('docs/Sub/b.md', 'Docs', 'Archive')).toBe('Archive/Sub/b.md');
+    expect(remapPathForFolderRename('Docs2/c.md', 'Docs', 'Archive')).toBeNull();
+    expect(isPathUnderFolder('Docs/a.md', 'Docs')).toBe(true);
+    expect(isPathUnderFolder('Docs2/a.md', 'Docs')).toBe(false);
+
+    const baseState = {
+      tabs: [
+        { id: 'note:Docs/a.md', kind: 'note' as const, rel_path: 'Docs/a.md', title: 'a' },
+        { id: 'db:Docs/_db.ydbase.yaml', kind: 'database' as const, rel_path: 'Docs/_db.ydbase.yaml', title: 'DB' },
+        { id: 'note:Docs2/other.md', kind: 'note' as const, rel_path: 'Docs2/other.md', title: 'other' },
+      ],
+      activeTabId: 'note:Docs/a.md',
+      secondaryTabId: 'db:Docs/_db.ydbase.yaml',
+      navHistory: {
+        stack: ['note:Docs/a.md', 'db:Docs/_db.ydbase.yaml', 'note:Docs2/other.md'],
+        index: 1,
+      },
+      expandedFolders: { Docs: true, 'Docs/Sub': true, Docs2: true },
+      recentNotePaths: ['Docs/a.md', 'Docs2/other.md'],
+    };
+
+    const renamed = remapStateForFolderRename(baseState, 'Docs', 'Library');
+    expect(renamed.tabs.map((t) => t.id)).toEqual([
+      'note:Library/a.md',
+      'db:Library/_db.ydbase.yaml',
+      'note:Docs2/other.md',
+    ]);
+    expect(renamed.activeTabId).toBe('note:Library/a.md');
+    expect(renamed.secondaryTabId).toBe('db:Library/_db.ydbase.yaml');
+    expect(renamed.navHistory.stack).toEqual([
+      'note:Library/a.md',
+      'db:Library/_db.ydbase.yaml',
+      'note:Docs2/other.md',
+    ]);
+    expect(renamed.expandedFolders).toEqual({ Library: true, 'Library/Sub': true, Docs2: true });
+    expect(renamed.recentNotePaths).toEqual(['Library/a.md', 'Docs2/other.md']);
+
+    const removed = removeStateUnderFolder(baseState, 'Docs');
+    expect(removed.tabs.map((t) => t.id)).toEqual(['note:Docs2/other.md']);
+    expect(removed.activeTabId).toBe('note:Docs2/other.md');
+    expect(removed.secondaryTabId).toBeNull();
+    expect(removed.navHistory.stack).toEqual(['note:Docs2/other.md']);
+    expect(removed.expandedFolders).toEqual({ Docs2: true });
+    expect(removed.recentNotePaths).toEqual(['Docs2/other.md']);
   });
 });

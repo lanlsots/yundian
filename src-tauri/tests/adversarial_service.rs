@@ -591,3 +591,207 @@ fn dropped_paths_classifies_authorizes_and_filters() {
     assert!(vdir.path().join(&img_res.image_rel_paths[0]).is_file());
     assert_eq!(img_res.ignored_count, 0);
 }
+
+#[test]
+fn read_asset_data_url_resolves_note_relative_and_blocks_traversal() {
+    let (vdir, cdir, svc) = setup_service();
+    let png = [0x89u8, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+
+    // 1. Vault note-relative asset: Clippings/article.md -> Clippings/assets/clip-01.png
+    let clip_assets = vdir.path().join("Clippings/assets");
+    fs::create_dir_all(&clip_assets).unwrap();
+    fs::write(clip_assets.join("clip-01.png"), png).unwrap();
+    svc.create_note(
+        "Clippings/article.md",
+        Some("![img](./assets/clip-01.png)\n"),
+    )
+    .unwrap();
+
+    let found = svc
+        .read_asset_data_url("./assets/clip-01.png", Some("Clippings/article.md"), false)
+        .unwrap();
+    assert!(
+        found
+            .as_deref()
+            .is_some_and(|u| u.starts_with("data:image/png;base64,"))
+    );
+
+    // Traversal must be blocked cleanly.
+    assert!(
+        svc.read_asset_data_url("../secret.png", Some("Clippings/article.md"), false)
+            .unwrap()
+            .is_none()
+    );
+
+    // 2. Standalone note sibling asset & traversal block.
+    let st_dir = cdir.path().join("standalone_clip");
+    fs::create_dir_all(st_dir.join("assets")).unwrap();
+    let st_note = st_dir.join("page.md");
+    fs::write(&st_note, "# Page\n![p](./assets/s1.png)\n").unwrap();
+    fs::write(st_dir.join("assets/s1.png"), png).unwrap();
+    fs::write(cdir.path().join("outside.png"), png).unwrap();
+    svc.approve_standalone_file(st_note.to_str().unwrap())
+        .unwrap();
+
+    let st_found = svc
+        .read_asset_data_url("./assets/s1.png", st_note.to_str(), true)
+        .unwrap();
+    assert!(
+        st_found
+            .as_deref()
+            .is_some_and(|u| u.starts_with("data:image/png;base64,"))
+    );
+
+    // Standalone cannot escape parent_dir.
+    assert!(
+        svc.read_asset_data_url("../outside.png", st_note.to_str(), true)
+            .unwrap()
+            .is_none()
+    );
+    // Unapproved standalone note returns None cleanly.
+    assert!(
+        svc.read_asset_data_url("./assets/s1.png", Some("C:/not-approved.md"), true)
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn folder_rename_updates_backlinks_dbs_index_and_blocks_cycles() {
+    let (vdir, _cdir, svc) = setup_service();
+    svc.create_note("Docs/Guide.md", Some("# Guide\n")).unwrap();
+    svc.create_note(
+        "Docs/Sub/Deep.md",
+        Some("# Deep\n\n## Intro\n\nSee [[Docs/Guide]].\n"),
+    )
+    .unwrap();
+    svc.create_note("Docs2/Other.md", Some("# Other\n"))
+        .unwrap();
+    svc.create_database("Docs", "文档库").unwrap();
+    svc.create_note(
+        "Home.md",
+        Some(
+            "# Home\n\n[[Docs/Guide|G]]\n[[Docs/Sub/Deep#Intro]]\n![[Docs/_db.ydbase.yaml]]\n[[Docs2/Other]]\n`[[Docs/Guide]]`\n",
+        ),
+    )
+    .unwrap();
+
+    // Guard rails: cycle, protected folder, existing target, and file-only API rejection.
+    assert!(svc.rename_folder("Docs", "Docs/Sub/Cycle", true).is_err());
+    assert!(svc.rename_folder("Docs", ".yundian-trash", true).is_err());
+    assert!(svc.rename_folder("Docs", "Docs2", true).is_err());
+    assert!(svc.rename_note("Docs", "Library", true).is_err());
+
+    let res = svc.rename_folder("Docs", "Library", true).unwrap();
+    assert_eq!(res.new_rel_path, "Library");
+    assert_eq!(res.updated_files, 2);
+    assert_eq!(res.updated_links, 4);
+
+    assert!(!vdir.path().join("Docs").exists());
+    assert!(vdir.path().join("Docs2/Other.md").exists());
+    let home = svc.read_note("Home.md").unwrap().content;
+    assert!(home.contains("[[Library/Guide|G]]"));
+    assert!(home.contains("[[Library/Sub/Deep#Intro]]"));
+    assert!(home.contains("![[Library/_db.ydbase.yaml]]"));
+    assert!(home.contains("[[Docs2/Other]]"));
+    assert!(home.contains("`[[Docs/Guide]]`"));
+
+    let deep = svc.read_note("Library/Sub/Deep.md").unwrap().content;
+    assert!(deep.contains("[[Library/Guide]]"));
+
+    // SQLite index & database source.folder must reflect the renamed folder.
+    let backlinks = svc.backlinks("Library/Guide.md").unwrap();
+    let srcs: Vec<&str> = backlinks.iter().map(|b| b.src_rel_path.as_str()).collect();
+    assert!(srcs.contains(&"Home.md"));
+    assert!(srcs.contains(&"Library/Sub/Deep.md"));
+    assert!(svc.backlinks("Docs/Guide.md").unwrap().is_empty());
+
+    let dbs = svc.list_databases().unwrap();
+    assert_eq!(dbs.len(), 1);
+    assert_eq!(dbs[0].rel_path, "Library/_db.ydbase.yaml");
+    let view = svc
+        .read_database_view("Library/_db.ydbase.yaml", Some("main-table"))
+        .unwrap();
+    assert_eq!(view.rows.len(), 2);
+
+    // Same-path no-op & case-only rename succeed cleanly.
+    let noop = svc.rename_folder("Library", "Library", true).unwrap();
+    assert_eq!(noop.updated_files, 0);
+    let case_res = svc.rename_folder("Library", "library", true).unwrap();
+    assert_eq!(case_res.new_rel_path, "library");
+    assert!(svc.read_note("library/Guide.md").is_ok());
+    let dbs_after_case = svc.list_databases().unwrap();
+    assert_eq!(dbs_after_case[0].rel_path, "library/_db.ydbase.yaml");
+}
+
+#[test]
+fn folder_delete_trash_list_restore_dot_name_conflict_and_purge() {
+    let (vdir, _cdir, svc) = setup_service();
+    let assets = vdir.path().join("Clip.v1/assets");
+    fs::create_dir_all(&assets).unwrap();
+    fs::write(assets.join("pic.png"), b"png-bytes").unwrap();
+    svc.create_note("Clip.v1/Article.md", Some("# Clipped Article\n"))
+        .unwrap();
+
+    // Guard rails: file-only API rejects folder; protected folder cannot be deleted.
+    assert!(svc.delete_note("Clip.v1").is_err());
+    assert!(svc.delete_folder(".yundian-trash").is_err());
+
+    svc.delete_folder("Clip.v1").unwrap();
+    assert!(!vdir.path().join("Clip.v1").exists());
+    assert!(
+        svc.search_notes(SearchQuery {
+            text: "Clipped".into(),
+            tag: None,
+            path_prefix: None,
+            limit: 10,
+        })
+        .unwrap()
+        .is_empty()
+    );
+
+    let listed = svc.list_trash().unwrap();
+    assert_eq!(listed.len(), 1);
+    assert!(listed[0].is_dir);
+    assert_eq!(listed[0].original_rel_path, "Clip.v1");
+    assert!(listed[0].size_bytes >= 9);
+    let trash_name = listed[0].trash_name.clone();
+
+    // Force a conflict at original path and ensure dot-containing folder names don't split.
+    svc.create_note("Clip.v1/New.md", Some("# New\n")).unwrap();
+    let restored = svc.restore_trash(&trash_name).unwrap();
+    assert_eq!(restored, "Clip.v1 (recovered)");
+    assert!(
+        vdir.path()
+            .join("Clip.v1 (recovered)/assets/pic.png")
+            .exists()
+    );
+    assert_eq!(
+        svc.read_note("Clip.v1 (recovered)/Article.md")
+            .unwrap()
+            .content,
+        "# Clipped Article\n"
+    );
+    assert!(
+        !svc.search_notes(SearchQuery {
+            text: "Clipped".into(),
+            tag: None,
+            path_prefix: None,
+            limit: 10,
+        })
+        .unwrap()
+        .is_empty()
+    );
+
+    // Single purge & purge-all handle directories cleanly.
+    svc.delete_folder("Clip.v1 (recovered)").unwrap();
+    let trashed = svc.list_trash().unwrap();
+    assert_eq!(trashed.len(), 1);
+    assert_eq!(svc.purge_trash(Some(&trashed[0].trash_name)).unwrap(), 1);
+    assert!(svc.list_trash().unwrap().is_empty());
+
+    svc.delete_folder("Clip.v1").unwrap();
+    assert_eq!(svc.list_trash().unwrap().len(), 1);
+    assert_eq!(svc.purge_trash(None).unwrap(), 1);
+    assert!(svc.list_trash().unwrap().is_empty());
+}

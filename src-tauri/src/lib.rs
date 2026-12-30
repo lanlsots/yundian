@@ -76,6 +76,8 @@ pub fn run() {
             commands::note_read,
             commands::note_create,
             commands::folder_create,
+            commands::folder_rename,
+            commands::folder_delete,
             commands::note_save,
             commands::note_patch_frontmatter,
             commands::note_patch_columns,

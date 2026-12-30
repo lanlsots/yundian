@@ -29,11 +29,15 @@ import {
 import {
   type EditorMode,
   emptyNavHistory,
+  isPathUnderFolder,
   loadWorkspaceSession,
   pruneNavHistory,
   pushNavHistory,
   readStoredAutoUpdateLinks,
   readStoredEditorMode,
+  remapPathForFolderRename,
+  remapStateForFolderRename,
+  removeStateUnderFolder,
   replaceNavHistoryId,
   saveStoredAutoUpdateLinks,
   saveStoredEditorMode,
@@ -724,7 +728,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           t.rel_path === oldPath
             ? {
                 ...t,
-                id: `${t.kind}:${res.new_rel_path}`,
+                id: `${t.kind === 'database' ? 'db' : t.kind}:${res.new_rel_path}`,
                 rel_path: res.new_rel_path,
                 title: newTitle,
               }
@@ -767,11 +771,104 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   deleteFile: async (relPath) => {
     try {
+      const activeRel = get().activeNote?.relPath;
+      if (activeRel === relPath && autoSaveTimer) {
+        window.clearTimeout(autoSaveTimer);
+        autoSaveTimer = null;
+      }
       await api.noteDelete(relPath);
+      if (activeRel === relPath) {
+        set({ activeNote: null });
+      }
       get().closeTab(`note:${relPath}`);
       get().closeTab(`db:${relPath}`);
       await get().refreshVaultMeta();
       get().bumpDbRefresh();
+      get().pushToast('info', '已移入 .yundian-trash');
+    } catch (e) {
+      get().pushToast('error', errMsg(e));
+    }
+  },
+
+  renameFolder: async (oldPath, newPath, updateBacklinks) => {
+    try {
+      const curNote = get().activeNote;
+      const activeWasUnder = Boolean(curNote && isPathUnderFolder(curNote.relPath, oldPath));
+      if (curNote && !curNote.standalone && curNote.dirty && !curNote.conflict && (activeWasUnder || updateBacklinks)) {
+        await get().saveActiveNote();
+      }
+      const res = await api.folderRename(oldPath, newPath, updateBacklinks);
+      const nextActiveRel =
+        curNote && !curNote.standalone
+          ? remapPathForFolderRename(curNote.relPath, oldPath, res.new_rel_path)
+          : null;
+
+      await get().refreshVaultMeta();
+      get().bumpDbRefresh();
+
+      set((s) => {
+        const mapped = remapStateForFolderRename(s, oldPath, res.new_rel_path);
+        return {
+          ...mapped,
+          activeNote: nextActiveRel ? null : s.activeNote,
+        };
+      });
+
+      if (nextActiveRel) {
+        await get().openNote(nextActiveRel, undefined, { skipHistory: true });
+      } else if (get().activeNote && !get().activeNote?.standalone && res.updated_files > 0) {
+        await get().reloadActiveNoteFromDisk();
+      }
+      persistSession(get);
+      get().pushToast(
+        'success',
+        res.updated_links > 0
+          ? `已重命名文件夹并更新 ${res.updated_files} 篇笔记中的 ${res.updated_links} 处双链`
+          : '已重命名文件夹',
+      );
+    } catch (e) {
+      get().pushToast('error', errMsg(e));
+    }
+  },
+
+  deleteFolder: async (relPath) => {
+    try {
+      const curNote = get().activeNote;
+      const activeWasUnder = Boolean(curNote && !curNote.standalone && isPathUnderFolder(curNote.relPath, relPath));
+      if (activeWasUnder && autoSaveTimer) {
+        window.clearTimeout(autoSaveTimer);
+        autoSaveTimer = null;
+      }
+      await api.folderDelete(relPath);
+      const prevActiveId = get().activeTabId;
+      let fallbackTab: { kind: string; rel_path: string } | null = null;
+      set((s) => {
+        const next = removeStateUnderFolder(s, relPath);
+        if (next.activeTabId && next.activeTabId !== prevActiveId) {
+          const found = next.tabs.find((tab) => tab.id === next.activeTabId);
+          if (found) fallbackTab = { kind: found.kind, rel_path: found.rel_path };
+        }
+        return {
+          tabs: next.tabs,
+          activeTabId: next.activeTabId,
+          secondaryTabId: next.secondaryTabId,
+          navHistory: next.navHistory,
+          expandedFolders: next.expandedFolders,
+          recentNotePaths: next.recentNotePaths,
+          activeNote: activeWasUnder ? null : s.activeNote,
+        };
+      });
+      if (fallbackTab) {
+        const fb = fallbackTab as { kind: string; rel_path: string };
+        if (fb.kind === 'note') {
+          await get().openNote(fb.rel_path, undefined, { skipHistory: true });
+        } else if (fb.kind === 'standalone') {
+          await get().openExternalFile(fb.rel_path, { skipHistory: true });
+        }
+      }
+      await get().refreshVaultMeta();
+      get().bumpDbRefresh();
+      persistSession(get);
       get().pushToast('info', '已移入 .yundian-trash');
     } catch (e) {
       get().pushToast('error', errMsg(e));
